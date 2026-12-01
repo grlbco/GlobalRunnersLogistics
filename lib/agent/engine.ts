@@ -136,6 +136,21 @@ export function inGoodWindow(due: Date, tz: string | null): Date {
 const clean = (t: string) => t.trim().replace(/\s*[—–]\s*/g, ", ").replace(/;\s*/g, ". ").replace(/^["“]|["”]$/g, "").replace(/,\s*,/g, ",").trim();
 const siteUrl = () => process.env.NEXT_PUBLIC_SITE_URL || company.url;
 
+/** The driver's live document upload link (CRM → Documents), if the team created one. */
+async function documentLinkFor(contactId: string) {
+  try {
+    const { latestRequest, linkState, docLinkUrl, docCatalog } = await import("@/lib/crm/documents");
+    const { progress, requestedList } = await import("@/lib/crm/documents-shared");
+    const req = await latestRequest(contactId);
+    if (!req || !["open", "complete"].includes(linkState(req))) return null;
+    const { data: files } = await adminDb().from("documents").select("id, type_key, label, status, created_at").eq("contact_id", contactId);
+    const p = progress(requestedList(req.types, req.custom, await docCatalog(true)), files ?? []);
+    return { url: docLinkUrl(req.code), missing: p.items.filter((i) => !i.file).map((i) => i.label), complete: p.complete };
+  } catch {
+    return null;
+  }
+}
+
 export async function formLinkFor(contactId: string) {
   const db = adminDb();
   const { data: existing } = await db.from("form_links").select("token, code, sent_at, opened_at, step_reached, completed_at").eq("contact_id", contactId).order("created_at", { ascending: false }).limit(1).maybeSingle();
@@ -216,7 +231,8 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     // Instantly's AI (or a person) already marked this driver Interested: a question like "what's the pay?"
     // from them is a yes too, so they get the full workflow (answer + link by email + texts + chase).
     const markedInterested = c.stage === "interested";
-    const onCallList = c.stage === "to_call";
+    // On the call list, or collecting documents after the call: the form chase is over.
+    const onCallList = c.stage === "to_call" || c.stage === "documents";
     if (!dry && lastInboundTurn && input.trigger !== "followup" && HUMAN_WORDS.test(ownLast)) {
       await handoff(c, `Driver wrote: "${ownLast.slice(0, 200)}"`);
       await log({ action: "handed_off", decision: { reason: "hand-off words" } });
@@ -265,7 +281,9 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     const { getCallHours, inCallHours } = await import("@/lib/crm/callme");
     const kenAvailable = inCallHours(await getCallHours());
     const otherForms = (subs ?? []).map((s) => `${(s.form as unknown as { name: string } | null)?.name ?? "form"} (${s.created_at.slice(0, 10)})`);
-    const base = { name, city: c.city, state: c.state, localTime: localTime(c.timezone), stage: c.stage, channel, smsConsent: c.sms_consent, hasPhone: !!(c.cell_phone || c.phone), formUrl: link.url, form: link.form, memory: { facts: (mem?.facts as Record<string, unknown>) ?? {}, summary: mem?.summary, next_step: mem?.next_step }, turns, trigger: promptTrigger, followupAttempt: input.followupAttempt, followupKind: input.followupKind, chaseTotal: CHASE.length, alsoText, formSubmitted: input.formSubmitted, otherForms, kenAvailable };
+    const docLink = await documentLinkFor(c.id);
+    const extraUrls = docLink ? [docLink.url] : [];
+    const base = { docLink, name, city: c.city, state: c.state, localTime: localTime(c.timezone), stage: c.stage, channel, smsConsent: c.sms_consent, hasPhone: !!(c.cell_phone || c.phone), formUrl: link.url, form: link.form, memory: { facts: (mem?.facts as Record<string, unknown>) ?? {}, summary: mem?.summary, next_step: mem?.next_step }, turns, trigger: promptTrigger, followupAttempt: input.followupAttempt, followupKind: input.followupKind, chaseTotal: CHASE.length, alsoText, formSubmitted: input.formSubmitted, otherForms, kenAvailable };
 
     // Decide: JSON first (2 tries with the checker's feedback), then a plain-text fallback so a driver is never left hanging.
     const messages: ChatMsg[] = buildMessages(base);
@@ -294,7 +312,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       }
       const parts = partsOf(parsed);
       if (!parts.length || parsed.handoff) { decision = parsed; problems = []; break; }
-      const bad = parts.flatMap((t) => checkReply(t, { channel, formUrl: link.url }).problems);
+      const bad = parts.flatMap((t) => checkReply(t, { channel, formUrl: link.url, extraUrls }).problems);
       const replyTrig = input.trigger === "email_received" || input.trigger === "text_received";
       const saidYes = replyTrig && !NEGATIVE_INTENTS.includes(parsed.intent) && (POSITIVE_INTENTS.includes(parsed.intent) || parsed.stage === "interested" || markedInterested || looksLikeYes(lastInboundTurn?.body));
       const chasing = input.trigger === "followup" && (input.followupKind === "chase" || input.followupKind === "chase_extra");
@@ -317,7 +335,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       const r = await chatText([...buildMessages(base).slice(0, -1), { role: "user", content: `[INSTRUCTION] Reply to their latest message on ${channel}. Write ONLY the message text${channel === "sms" ? " (1-2 short sentences, under 200 characters)" : ""}, nothing else. No em dashes.` }], { temperature: 0.6, maxTokens: 400 });
       track(r);
       const text = clean(r.content.replace(/^["']|["']$/g, ""));
-      const check = checkReply(text, { channel, formUrl: link.url });
+      const check = checkReply(text, { channel, formUrl: link.url, extraUrls });
       if (text && check.ok) decision = { intent: "other", replies: [text], facts: {}, stage: null, followup_hours: null } as Decision;
       else problems = [...problems, ...check.problems.map((x) => `fallback: ${x}`)];
     }
@@ -420,7 +438,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       }
       // The extra text that goes with an email reply.
       const textOk = alsoText && (c.sms_consent || (mayTextNew && positive));
-      const texts = textOk ? decision.sms_replies.map(clean).filter((t) => t && checkReply(t, { channel: "sms", formUrl: link.url }).ok).slice(0, 2) : [];
+      const texts = textOk ? decision.sms_replies.map(clean).filter((t) => t && checkReply(t, { channel: "sms", formUrl: link.url, extraUrls }).ok).slice(0, 2) : [];
       // First text ever to this driver: add the opt-out line.
       if (texts.length && !/\bstop\b/i.test(texts.join(" "))) {
         const { count: everTexted } = await db.from("messages").select("*", { count: "exact", head: true }).eq("contact_id", c.id).eq("channel", "sms").eq("direction", "outbound");

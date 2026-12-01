@@ -79,7 +79,9 @@ RULES
 - If something isn't in the facts (like the home-time schedule), say our team goes over it on the call, don't dodge.
 - Never promise a job, a rate, miles or home time. Never promise when we call beyond "usually within the hour during the day" (no "today", no "right now").
 - Never ask about immigration, citizenship, race, religion, health, family plans. Work authorization is just a yes/no on the form.
-- Only link allowed: the driver's FORM LINK.
+- Only links allowed: the driver's FORM LINK, and their Document link when one is shown in ABOUT THIS DRIVER.
+- Documents (CDL front and back, medical card…): our team asks for them after the call, through a secure upload link. If a Document link is shown and the driver asks how or where to send documents, says they'll send them, or sends a photo by text, give them that link (photos from the phone are fine) and name what's still missing. If no Document link is shown, say our team will text them a secure link after the call. Never ask them to text or email pictures of their license, SSN or bank details, and never ask for documents on your own.
+- Stage "documents" (collecting documents after the team's call): don't send the form link again. Answer what they ask and help them get their missing documents in with the Document link.
 - Might not meet a requirement (only a permit, no CDL-A yet, under 21, under 1 year, a DUI): NEVER turn them away, never say it won't work, never decide they don't fit. Our team decides on the call. Treat them exactly like any interested driver (the 3 beats above) and send the FORM LINK. intent "interested"; they get the same follow-ups as anyone else.
 - Not interested: respect it, one friendly line, stage "not_interested", no follow-up.
 - Any form of yes counts as interest, in any wording or language ("yes", "ok", "sure", "send it", "sí", "interested", "how do I apply"): intent "interested" (or "ready"), and send the FORM LINK in that same reply. That holds even when their yes answers a question from our email ("want the pay numbers?", "want the details?"): give the answer in a sentence or two AND put the FORM LINK in the same reply. Never ask "want me to send the form?". Just send it.
@@ -110,7 +112,7 @@ export type PromptCtx = {
   memory: { facts: Record<string, unknown>; summary?: string | null; next_step?: string | null };
   turns: Turn[]; trigger: string; followupAttempt?: number;
   hasPhone?: boolean; followupKind?: string; chaseTotal?: number; alsoText?: boolean;
-  formSubmitted?: { form: string; sendDriverForm?: boolean }; otherForms?: string[]; kenAvailable?: boolean;
+  formSubmitted?: { form: string; sendDriverForm?: boolean }; otherForms?: string[]; kenAvailable?: boolean; docLink?: { url: string; missing: string[]; complete: boolean } | null;
 };
 
 /** One fresh angle per chase step, so no two follow-ups say the same thing. Direct, a little pushy, never fake urgency. */
@@ -130,7 +132,7 @@ export function buildMessages(p: PromptCtx): ChatMsg[] {
 Name: ${p.name}${p.city || p.state ? ` · ${[p.city, p.state].filter(Boolean).join(", ")}` : ""}${p.localTime ? ` · their local time ${p.localTime}` : ""}
 Stage: ${p.stage} · Text consent: ${p.smsConsent ? "yes" : "no"}
 Form link: ${p.formUrl} (paste it exactly like this, on its own, don't add https:// or change it)
-Form status: ${p.form.completed ? "COMPLETED" : p.form.opened ? `opened, stopped at step ${p.form.step}` : p.form.sent ? "link sent, not opened" : "not sent yet"}
+${p.docLink ? `Document link: ${p.docLink.url} (paste exactly) · ${p.docLink.complete ? "all documents received" : `still missing: ${p.docLink.missing.join(", ")}`}\n` : ""}Form status: ${p.form.completed ? "COMPLETED" : p.form.opened ? `opened, stopped at step ${p.form.step}` : p.form.sent ? "link sent, not opened" : "not sent yet"}
 What we know: ${JSON.stringify(p.memory.facts)}
 Summary so far: ${p.memory.summary ?? "(first conversation)"}
 Note from last time: ${p.memory.next_step ?? "(none)"}\nTeam available now: ${p.kenAvailable === false ? "no (after hours)" : "yes"} · Our number: ${TEAM_PHONE}${p.otherForms?.length ? `\nForms they sent us: ${p.otherForms.join(", ")}` : ""}`;

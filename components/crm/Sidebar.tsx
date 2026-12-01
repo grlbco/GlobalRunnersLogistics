@@ -14,6 +14,7 @@ const MAIN: Item[] = [
   { href: "/crm/inbox", label: "Inbox", icon: "M4 13h4l1.5 3h5L16 13h4M4 13l2.5-8h11L20 13v6H4z" },
   { href: "/crm/pipeline", label: "Pipeline", icon: "M4 5h4v14H4zM10 5h4v10h-4zM16 5h4v6h-4z" },
   { href: "/crm/contacts", label: "Contacts", icon: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20a6 6 0 0 1 12 0M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5a6 6 0 0 1 3 5.5" },
+  { href: "/crm/storage", label: "Storage", icon: "M3 7.5 12 3l9 4.5v9L12 21l-9-4.5zM3 7.5l9 4.5 9-4.5M12 12v9" },
   { href: "/crm/forms", label: "Forms", icon: "M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5" },
   { href: "/crm/campaigns", label: "Campaigns", icon: "M4 12l16-7-5 15-3-6z" },
   { href: "/crm/automations", label: "Automations", icon: "M13 3 5 14h6l-1 7 8-11h-6z" },

@@ -130,7 +130,7 @@ export function DesignSpecimen() {
               </div>
             </div>
             <div className="mt-4 flex flex-wrap gap-1.5">
-              {["new", "contacted", "replied", "interested", "form_sent", "chasing", "applied", "qualified", "sent_to_ken", "hired", "not_fit", "unsubscribed"].map((s) => <StageBadge key={s} stage={s} />)}
+              {["new", "contacted", "replied", "interested", "form_sent", "chasing", "applied", "qualified", "documents", "sent_to_ken", "hired", "not_fit", "unsubscribed"].map((s) => <StageBadge key={s} stage={s} />)}
             </div>
             <div className="mt-6"><Empty title="No campaigns yet" action={<button className={btnCls}>New campaign</button>}>Create a draft, pick a tier, and add a 10-lead pilot wave.</Empty></div>
           </Panel>

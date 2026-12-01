@@ -4,6 +4,7 @@ import { BOARD, stageLabel } from "@/lib/crm/stages";
 import { ago, fullName, phoneDisplay } from "@/lib/crm/format";
 import { PageHead, Skeleton } from "@/components/crm/ui";
 import { Board } from "@/components/crm/Board";
+import { docBadges } from "@/lib/crm/documents";
 
 export const metadata = { title: "Pipeline" };
 
@@ -32,6 +33,7 @@ async function Data() {
       const { data: apps } = ids.length
         ? await supabase.from("form_links").select("contact_id, code, completed_at").in("contact_id", ids).not("completed_at", "is", null).order("completed_at", { ascending: false })
         : { data: [] };
+      const docs = await docBadges(supabase, ids);
       const appOf = new Map<string, string>();
       for (const a of apps ?? []) if (!appOf.has(a.contact_id)) appOf.set(a.contact_id, a.code);
       return {
@@ -48,6 +50,7 @@ async function Data() {
           phone: c.phone ? phoneDisplay(c.phone) : null,
           tier: c.tier,
           application: appOf.get(c.id) ?? null,
+          docs: docs.get(c.id) ?? null,
         })),
       };
     }),

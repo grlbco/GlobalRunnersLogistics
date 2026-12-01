@@ -57,13 +57,22 @@ export function TimelineItem({ it }: { it: Item }) {
       </li>
     );
   }
-  const d = it.data as { from?: string; to?: string; form_name?: string; source?: string };
+  const d = it.data as { from?: string; to?: string; form_name?: string; source?: string; items?: string[]; label?: string; file?: string; by?: string; reason?: string };
   const text =
     it.type === "stage_changed" ? `Moved from ${stageLabel(d.from ?? "")} to ${stageLabel(d.to ?? "")}` :
     it.type === "form_submitted" ? `Submitted the form "${d.form_name ?? "form"}"` :
     it.type === "sms_consent" ? `Agreed to texts (${d.source ?? "consent"})` :
     it.type === "taken_over" ? "Taken over by a person" :
     it.type === "assistant_resumed" ? "Handed back to the assistant" :
+    it.type === "docs_requested" ? `Document link created: ${(d.items ?? []).join(", ")}` :
+    it.type === "docs_link_opened" ? "Opened the document link" :
+    it.type === "document_uploaded" ? `${d.by === "staff" ? "Team added" : "Driver sent"} ${d.label ?? "a document"}${d.file ? ` (${d.file})` : ""}` :
+    it.type === "documents_complete" ? "All requested documents received" :
+    it.type === "document_approved" ? `Approved ${d.label ?? "document"}` :
+    it.type === "document_rejected" ? `Rejected ${d.label ?? "document"}${d.reason ? `: ${d.reason}` : ""}` :
+    it.type === "document_reopened" ? `${d.label ?? "Document"} back to review` :
+    it.type === "document_deleted" ? `Deleted ${d.label ?? "document"}${d.file ? ` (${d.file})` : ""}` :
+    it.type === "docs_reminder" ? "Document reminder texted" :
     it.type.replace(/_/g, " ");
   return (
     <li className="flex items-center justify-between gap-4 px-1 py-0.5 text-[0.75rem] text-muted">

@@ -16,6 +16,7 @@ import { Drafts } from "@/components/crm/Drafts";
 import { Timeline, loadTimeline } from "@/components/crm/Timeline";
 import { ApplicationCard, OpenApplication } from "@/components/crm/Application";
 import { latestApplicationFor } from "@/lib/crm/applications";
+import { DocumentsPanel } from "@/components/crm/Documents";
 
 export default function ContactPage({ params }: { params: Promise<{ id: string }> }) {
   return (
@@ -28,7 +29,7 @@ export default function ContactPage({ params }: { params: Promise<{ id: string }
 async function Profile({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const { supabase } = await requireStaff(`/crm/contacts/${id}`, "contacts.view");
+  const { supabase, staff } = await requireStaff(`/crm/contacts/${id}`, "contacts.view");
 
   const [{ data: c }, items, memory, runs, followups, forms, tasks, assistant, application] = await Promise.all([
     supabase.from("contacts").select("*").eq("id", id).maybeSingle(),
@@ -71,6 +72,18 @@ async function Profile({ params }: { params: Promise<{ id: string }> }) {
         <StaggerItem><Stat label="Open tasks" value={(tasks.data ?? []).filter((t) => !t.done_at).length} hint={`In this stage for ${ago(c.stage_changed_at)}`} /></StaggerItem>
       </Stagger>
       {application && <ApplicationCard app={application} />}
+      {staff.can("documents.view") && (
+        <Suspense fallback={<Skeleton className="h-64" />}>
+          <DocumentsPanel
+            contactId={c.id}
+            canManage={staff.can("documents.manage")}
+            canMessage={staff.can("contacts.message")}
+            firstName={(c.first_name ?? "").trim().split(/\s+/)[0] || null}
+            smsOk={!c.do_not_contact && !!c.sms_consent && !!(c.cell_phone ?? c.phone)}
+            emailOk={!c.do_not_contact && !!c.email_consent && !!c.email}
+          />
+        </Suspense>
+      )}
       <div className="grid items-start gap-3 lg:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[18rem_minmax(0,1fr)_20rem]">
       {/* Left: identity */}
       <aside className="space-y-6 rounded-[16px] border border-line bg-surface p-5 shadow-card">

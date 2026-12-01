@@ -35,8 +35,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(url, 308);
   }
 
-  // Personal form links (/a/<code>) live outside the locale tree: no rewrite, never indexed.
-  if (pathname.startsWith("/a/")) {
+  // Personal form links (/a/<code>) and document links (/d/<code>) live outside the locale tree: no rewrite, never indexed.
+  if (pathname.startsWith("/a/") || pathname.startsWith("/d/")) {
     const response = NextResponse.next({ request });
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
     return response;

@@ -61,11 +61,11 @@ async function Body() {
   const col = (k: keyof Daily) => days.map((d) => Number(d[k]));
   const reached = (key: string) => {
     // contacts at this stage or any later stage (every in-between stage counts, e.g. Following up, With the team)
-    const ORDER = ["contacted", "replied", "interested", "form_sent", "chasing", "to_call", "applied", "qualified", "sent_to_ken", "hired"];
+    const ORDER = ["contacted", "replied", "interested", "form_sent", "chasing", "to_call", "applied", "qualified", "documents", "sent_to_ken", "hired"];
     const later = ORDER.slice(Math.max(0, ORDER.indexOf(key)));
     return later.reduce((s, k) => s + (stage[k] ?? 0), 0) + (key === "contacted" ? ["nurture", "not_fit", "not_interested", "unsubscribed", "bounced"].reduce((s, k) => s + (stage[k] ?? 0), 0) : 0);
   };
-  const applied = (stage.applied ?? 0) + (stage.qualified ?? 0) + (stage.sent_to_ken ?? 0);
+  const applied = (stage.applied ?? 0) + (stage.qualified ?? 0) + (stage.documents ?? 0) + (stage.sent_to_ken ?? 0);
   const waiting = (stage.form_sent ?? 0) + (stage.chasing ?? 0);
   const replies7 = windowDelta(col("replies"));
   const answered7 = windowDelta(col("answered"));

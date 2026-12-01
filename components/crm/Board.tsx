@@ -9,7 +9,7 @@ import { stageTone, toneDot } from "@/lib/crm/stages";
 import { Avatar } from "./ui";
 import { EASE } from "./motion";
 
-type Card = { id: string; name: string; company: string | null; place: string; when: string; email: string | null; phone: string | null; tier: number | null; application?: string | null };
+type Card = { id: string; name: string; company: string | null; place: string; when: string; email: string | null; phone: string | null; tier: number | null; application?: string | null; docs?: { done: number; total: number } | null };
 type Col = { stage: string; label: string; count: number; items: Card[] };
 
 const MailIcon = () => <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>;
@@ -93,6 +93,12 @@ export function Board({ columns }: { columns: Col[] }) {
                       </div>
                       {c.tier && <span className="rounded-[5px] border border-line px-1.5 py-px font-mono text-[0.62rem] text-faint">T{c.tier}</span>}
                     </div>
+                    {c.docs && (
+                      <p className={clsx("mt-2 inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[0.68rem] font-medium", c.docs.done === c.docs.total ? "bg-emerald-50 text-emerald-700" : "bg-hover text-muted")} title="Documents received">
+                        <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M7 3h7l4 4v14H7zM14 3v4h4" /></svg>
+                        Docs {c.docs.done}/{c.docs.total}
+                      </p>
+                    )}
                     {(c.email || c.phone || c.company) && (
                       <div className="mt-2.5 space-y-1 border-t border-line pt-2.5 text-[0.75rem] text-muted">
                         {c.company && <p className="truncate font-medium text-fg-2">{c.company}</p>}

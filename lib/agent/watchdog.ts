@@ -159,5 +159,42 @@ export async function watchdog() {
     await alert(c, "Still on the call list", "This driver has been waiting for a call for 24 hours. Call them, then move the card (Qualified, With the team, Nurture, or back to Form sent).", false);
     res.alerts++;
   }
+  // 7) Document links still missing files: a friendly text to the driver after 1 and 3 days (texts we start wait for 8am),
+  //    and one heads-up to the team after 3 days.
+  const { data: openDocs } = await db
+    .from("doc_requests")
+    .select("token, code, contact_id, types, custom, created_at, sent_at, reminders, contacts!inner(id, first_name, last_name, sms_consent, do_not_contact, cell_phone, phone, stage)")
+    .is("completed_at", null).is("revoked_at", null)
+    .gt("expires_at", new Date(now).toISOString())
+    .lte("created_at", new Date(now - 24 * 60 * MIN).toISOString())
+    .limit(100);
+  if (openDocs?.length) {
+    const { docCatalog, docLinkUrl, linkMessage } = await import("@/lib/crm/documents");
+    const { progress, requestedList } = await import("@/lib/crm/documents-shared");
+    const catalog = await docCatalog(true);
+    for (const r of openDocs) {
+      const c = r.contacts as unknown as { id: string; first_name: string | null; last_name: string | null; sms_consent: boolean; do_not_contact: boolean; cell_phone: string | null; phone: string | null; stage: string };
+      if (c.do_not_contact || ["hired", "not_fit", "not_interested", "unsubscribed", "bounced"].includes(c.stage)) continue;
+      const age = now - new Date(r.sent_at ?? r.created_at).getTime();
+      const { data: files } = await db.from("documents").select("id, type_key, label, status, created_at").eq("contact_id", c.id);
+      const p = progress(requestedList(r.types, r.custom as { key: string; label: string }[], catalog), files ?? []);
+      if (p.complete || !p.total) continue;
+      const missing = p.items.filter((i) => !i.file).map((i) => i.label);
+      const due = (r.reminders === 0 && age >= 24 * 60 * MIN) || (r.reminders === 1 && age >= 72 * 60 * MIN);
+      if (due && c.sms_consent && (c.cell_phone ?? c.phone)) {
+        const { error } = await db.from("doc_requests").update({ reminders: r.reminders + 1 }).eq("token", r.token).eq("reminders", r.reminders);
+        if (!error) {
+          const first = (c.first_name ?? "").trim().split(/\s+/)[0] || null;
+          const body = `${linkMessage(first, docLinkUrl(r.code), missing, "sms").replace("Please send", r.reminders ? "Last reminder, please send" : "Quick reminder, please send")}`;
+          await db.from("outbox").insert({ contact_id: c.id, channel: "sms", author: "workflow", body, status: "pending" });
+          await activity(c.id, "docs_reminder", { missing, attempt: r.reminders + 1 }, "system");
+        }
+      }
+      if (age >= 72 * 60 * MIN && (await once(c.id, "docs_72h", r.token))) {
+        await alert(c, "Documents still missing", `Link sent 3 days ago. Still missing: ${missing.join(", ")}. Give the driver a call, or send the link again from their profile.`, false);
+        res.alerts++;
+      }
+    }
+  }
   return res;
 }

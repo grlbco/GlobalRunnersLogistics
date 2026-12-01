@@ -31,9 +31,19 @@ export async function setStage(formData: FormData) {
       await db.from("tasks").insert({ contact_id: parsed.data.id, title: `📞 CALL: ${[c?.first_name, c?.last_name].filter(Boolean).join(" ") || "driver"}`, due_at: new Date().toISOString(), created_by: "workflow" });
     }
   }
+  if (parsed.data.stage === "documents" && staff.can("documents.manage")) {
+    // Collecting documents: have an upload link ready to copy (the default documents), unless one is already live.
+    const { latestRequest, linkState, createRequest, docCatalog } = await import("@/lib/crm/documents");
+    const req = await latestRequest(parsed.data.id);
+    if (!req || !["open", "complete"].includes(linkState(req))) {
+      const defaults = (await docCatalog()).filter((t) => t.default_on).map((t) => t.key);
+      await createRequest({ contactId: parsed.data.id, types: defaults, custom: [], staffId: staff.id });
+    }
+  }
   const { emit } = await import("@/lib/automations/engine");
   await emit("stage_changed", parsed.data.id, { from: before.stage, to: parsed.data.stage });
   revalidatePath(`/crm/contacts/${parsed.data.id}`);
+  revalidatePath("/crm/storage");
   revalidatePath("/crm/pipeline");
 }
 

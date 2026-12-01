@@ -25,7 +25,7 @@ const BANNED = [
 
 export type CheckResult = { ok: boolean; problems: string[] };
 
-export function checkReply(text: string, ctx: { channel: "email" | "sms"; formUrl: string; extraAllowed?: string[] }): CheckResult {
+export function checkReply(text: string, ctx: { channel: "email" | "sms"; formUrl: string; extraAllowed?: string[]; extraUrls?: string[] }): CheckResult {
   const problems: string[] = [];
   const max = ctx.channel === "sms" ? 320 : 1200;
   if (!text.trim()) problems.push("empty reply");
@@ -34,9 +34,10 @@ export function checkReply(text: string, ctx: { channel: "email" | "sms"; formUr
 
   const urls = text.match(/https?:\/\/\S+|www\.\S+/gi) ?? [];
   const bare = (x: string) => x.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/[).,!?]+$/, "");
-  for (const u of urls) if (!bare(u).startsWith(bare(ctx.formUrl))) problems.push(`link not allowed: ${u}`);
+  const okUrls = [ctx.formUrl, ...(ctx.extraUrls ?? [])].map(bare);
+  for (const u of urls) if (!okUrls.some((ok) => bare(u).startsWith(ok))) problems.push(`link not allowed: ${u}`);
 
-  const allowed = allowedNumbers([ctx.formUrl, ...(ctx.extraAllowed ?? [])]);
+  const allowed = allowedNumbers([ctx.formUrl, ...(ctx.extraUrls ?? []), ...(ctx.extraAllowed ?? [])]);
   const withoutUrls = text.replace(/https?:\/\/\S+/g, "");
   for (const m of withoutUrls.matchAll(/\$?\d[\d,.]*\s*(¢|cents?|cpm|per mile|\/mi|k\b|%)?/gi)) {
     const raw = m[0].trim();
