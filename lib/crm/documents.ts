@@ -204,7 +204,9 @@ export async function closeIfComplete(req: DocRequest, by: "driver" | "staff" = 
   const { data: c } = await db.from("contacts").select("first_name, last_name, state").eq("id", req.contact_id).single();
   const who = [c?.first_name, c?.last_name].filter(Boolean).join(" ") || "Driver";
   await activity(req.contact_id, "documents_complete", { items: p.items.map((i) => i.label) }, by === "staff" ? "system" : "driver");
-  await db.from("tasks").insert({ contact_id: req.contact_id, title: `📄 Review documents: ${who}`, due_at: new Date().toISOString(), created_by: "workflow" });
+  // one open review task per driver (a resent document after a rejection doesn't add another)
+  const { data: openTask } = await db.from("tasks").select("id").eq("contact_id", req.contact_id).is("done_at", null).ilike("title", "📄 Review documents%").limit(1);
+  if (!openTask?.length) await db.from("tasks").insert({ contact_id: req.contact_id, title: `📄 Review documents: ${who}`, due_at: new Date().toISOString(), created_by: "workflow" });
   const link = `${siteUrl()}/crm/contacts/${req.contact_id}`;
   if (by === "driver") await sendTelegram(`📄 <b>Documents in: ${esc(who)}</b>${c?.state ? ` (${esc(c.state)})` : ""}\n${p.items.map((i) => `✓ ${esc(i.label)}`).join("\n")}\n\n<a href="${link}">Review in GRL Command</a>`, [[{ text: "Review documents", url: link }]]);
   return true;
