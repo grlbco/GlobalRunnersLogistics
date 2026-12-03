@@ -116,12 +116,20 @@ export async function processRow(id: string): Promise<SendOutcome> {
     }
     else if (out.retry) await db.from("outbox").update({ status: "pending", send_after: new Date(Date.now() + 30 * 60_000).toISOString(), error: out.reason }).eq("id", id);
     else await db.from("outbox").update({ status: "failed", error: out.reason, attempts: row.attempts + 1 }).eq("id", id);
-    return out;
+    return out.ok ? out : { ...out, reason: friendlySendError(out.reason) };
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
     await db.from("outbox").update({ status: "failed", error: reason.slice(0, 500), attempts: row.attempts + 1 }).eq("id", id);
-    return { ok: false, reason };
+    return { ok: false, reason: friendlySendError(reason) };
   }
+}
+
+/** Turns raw provider errors into something the team can act on (the raw text stays in the outbox row). */
+export function friendlySendError(reason: string): string {
+  if (/quo 402|prepaid credits/i.test(reason)) return "Text not sent: the Quo account is out of prepaid credits. An admin needs to add credits in Quo (Settings → Billing). Meanwhile, copy the link and send it from your phone.";
+  if (/quo 401|quo 403/i.test(reason)) return "Text not sent: the Quo connection was refused. An admin should check the Quo API key in the CRM settings.";
+  if (/quo 429/i.test(reason)) return "Text not sent: Quo is limiting how fast we send. Try again in a minute.";
+  return reason;
 }
 
 export async function processDue(limit = 20) {
