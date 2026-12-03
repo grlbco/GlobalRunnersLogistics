@@ -28,7 +28,8 @@ function openSigned(get: () => Promise<string | null>) {
 
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" });
 
-export function DocumentsClient({ contactId, canManage, canMessage, firstName, smsOk, emailOk, catalog, link, items, done, total, files }: {
+export function DocumentsClient({ contactId, canManage, canMessage, firstName, smsOk, emailOk, catalog, link, items, done, total, files, formBox }: {
+  formBox?: React.ReactNode;
   contactId: string; canManage: boolean; canMessage: boolean; firstName: string | null; smsOk: boolean; emailOk: boolean;
   catalog: { key: string; label: string; default_on: boolean; has_expiry: boolean }[]; link: Link_ | null; items: Item[]; done: number; total: number; files: F[];
 }) {
@@ -75,10 +76,15 @@ export function DocumentsClient({ contactId, canManage, canMessage, firstName, s
           {files.length > 0 && <History files={files} />}
         </div>
 
-        {/* Upload link */}
+        {/* Links for the driver: application form + document upload */}
+        <div className="space-y-3">
+        {formBox}
         <div className="space-y-3 rounded-[14px] border border-line bg-subtle p-4">
           <div className="flex items-center justify-between">
-            <p className="text-[0.84rem] font-medium">Driver upload link</p>
+            <p className="flex items-center gap-2 text-[0.84rem] font-medium">
+              <svg viewBox="0 0 24 24" className="h-4 w-4 text-muted" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden><path d="M12 15V4M7 9l5-5 5 5M5 20h14" /></svg>
+              Driver upload link
+            </p>
             {link && <LinkBadge state={link.state} />}
           </div>
           {live && !editing ? (
@@ -88,6 +94,7 @@ export function DocumentsClient({ contactId, canManage, canMessage, firstName, s
           ) : (
             <p className="text-[0.84rem] text-muted">No active link.</p>
           )}
+        </div>
         </div>
       </div>
     </Card>

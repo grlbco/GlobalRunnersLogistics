@@ -17,6 +17,8 @@ import { Timeline, loadTimeline } from "@/components/crm/Timeline";
 import { ApplicationCard, OpenApplication } from "@/components/crm/Application";
 import { latestApplicationFor } from "@/lib/crm/applications";
 import { DocumentsPanel } from "@/components/crm/Documents";
+import { FormLinkBox } from "@/components/crm/FormLinkBox";
+import { formUrl } from "@/lib/site";
 
 export default function ContactPage({ params }: { params: Promise<{ id: string }> }) {
   return (
@@ -37,7 +39,7 @@ async function Profile({ params }: { params: Promise<{ id: string }> }) {
     supabase.from("agent_memory").select("*").eq("contact_id", id).maybeSingle(),
     supabase.from("agent_runs").select("trigger, action, decision, created_at").eq("contact_id", id).order("created_at", { ascending: false }).limit(10),
     supabase.from("followups").select("due_at, reason, attempt").eq("contact_id", id).eq("status", "pending").order("due_at").limit(5),
-    supabase.from("form_links").select("sent_at, opened_at, step_reached, completed_at").eq("contact_id", id).order("created_at", { ascending: false }).limit(1),
+    supabase.from("form_links").select("code, sent_at, opened_at, step_reached, completed_at").eq("contact_id", id).order("created_at", { ascending: false }).limit(1),
     supabase.from("tasks").select("id, title, due_at, done_at").eq("contact_id", id).order("done_at", { nullsFirst: true }).order("due_at", { nullsFirst: false }).limit(20),
     getAssistantSettings(),
     latestApplicationFor(supabase, id),
@@ -47,6 +49,19 @@ async function Profile({ params }: { params: Promise<{ id: string }> }) {
   const form = forms.data?.[0];
   const hasEmailThread = items.some((m) => m.kind === "message" && m.channel === "email");
   const facts = (memory.data?.facts ?? {}) as Record<string, unknown>;
+  const first = (c.first_name ?? "").trim().split(/\s+/)[0] || null;
+  const smsOk = !c.do_not_contact && !!c.sms_consent && !!(c.cell_phone ?? c.phone);
+  const emailOk = !c.do_not_contact && !!c.email_consent && !!c.email;
+  const formBox = (
+    <FormLinkBox
+      contactId={c.id}
+      info={{ url: form?.code ? formUrl(form.code) : null, sent_at: form?.sent_at ?? null, opened_at: form?.opened_at ?? null, completed_at: form?.completed_at ?? null, step: form && !form.completed_at ? form.step_reached ?? 0 : 0 }}
+      firstName={first}
+      canMessage={staff.can("contacts.message")}
+      smsOk={smsOk}
+      emailOk={emailOk}
+    />
+  );
 
   return (
     <div className="space-y-3 px-5 md:px-6">
@@ -72,17 +87,20 @@ async function Profile({ params }: { params: Promise<{ id: string }> }) {
         <StaggerItem><Stat label="Open tasks" value={(tasks.data ?? []).filter((t) => !t.done_at).length} hint={`In this stage for ${ago(c.stage_changed_at)}`} /></StaggerItem>
       </Stagger>
       {application && <ApplicationCard app={application} />}
-      {staff.can("documents.view") && (
+      {staff.can("documents.view") ? (
         <Suspense fallback={<Skeleton className="h-64" />}>
           <DocumentsPanel
             contactId={c.id}
             canManage={staff.can("documents.manage")}
             canMessage={staff.can("contacts.message")}
-            firstName={(c.first_name ?? "").trim().split(/\s+/)[0] || null}
-            smsOk={!c.do_not_contact && !!c.sms_consent && !!(c.cell_phone ?? c.phone)}
-            emailOk={!c.do_not_contact && !!c.email_consent && !!c.email}
+            firstName={first}
+            smsOk={smsOk}
+            emailOk={emailOk}
+            formBox={formBox}
           />
         </Suspense>
+      ) : (
+        <div className="max-w-md">{formBox}</div>
       )}
       <div className="grid items-start gap-3 lg:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[18rem_minmax(0,1fr)_20rem]">
       {/* Left: identity */}

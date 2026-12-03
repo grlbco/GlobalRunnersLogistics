@@ -3,7 +3,7 @@ import { progress, requestedList, previewable } from "@/lib/crm/documents-shared
 import { DocumentsClient } from "./DocumentsClient";
 
 /** Documents card on a driver profile: checklist, files, upload link, staff upload. */
-export async function DocumentsPanel({ contactId, canManage, canMessage, firstName, smsOk, emailOk }: { contactId: string; canManage: boolean; canMessage: boolean; firstName: string | null; smsOk: boolean; emailOk: boolean }) {
+export async function DocumentsPanel({ contactId, canManage, canMessage, firstName, smsOk, emailOk, formBox }: { contactId: string; canManage: boolean; canMessage: boolean; firstName: string | null; smsOk: boolean; emailOk: boolean; formBox?: React.ReactNode }) {
   const [catalog, req, files] = await Promise.all([docCatalog(), latestRequest(contactId), filesFor(contactId)]);
   const fullCatalog = req ? await docCatalog(true) : catalog;
   const state = req ? linkState(req) : null;
@@ -13,6 +13,7 @@ export async function DocumentsPanel({ contactId, canManage, canMessage, firstNa
   return (
     <DocumentsClient
       contactId={contactId}
+      formBox={formBox}
       canManage={canManage}
       canMessage={canMessage}
       firstName={firstName}

@@ -57,13 +57,14 @@ export function TimelineItem({ it }: { it: Item }) {
       </li>
     );
   }
-  const d = it.data as { from?: string; to?: string; form_name?: string; source?: string; items?: string[]; label?: string; file?: string; by?: string; reason?: string };
+  const d = it.data as { from?: string; to?: string; form_name?: string; source?: string; items?: string[]; label?: string; file?: string; by?: string; reason?: string; how?: string };
   const text =
     it.type === "stage_changed" ? `Moved from ${stageLabel(d.from ?? "")} to ${stageLabel(d.to ?? "")}` :
     it.type === "form_submitted" ? `Submitted the form "${d.form_name ?? "form"}"` :
     it.type === "sms_consent" ? `Agreed to texts (${d.source ?? "consent"})` :
     it.type === "taken_over" ? "Taken over by a person" :
     it.type === "assistant_resumed" ? "Handed back to the assistant" :
+    it.type === "form_link_shared" ? `Application form link ${d.how === "manual" ? "marked as sent" : d.how === "sms" ? "texted" : "emailed"} by the team` :
     it.type === "docs_requested" ? `Document link created: ${(d.items ?? []).join(", ")}` :
     it.type === "docs_link_opened" ? "Opened the document link" :
     it.type === "document_uploaded" ? `${d.by === "staff" ? "Team added" : "Driver sent"} ${d.label ?? "a document"}${d.file ? ` (${d.file})` : ""}` :
