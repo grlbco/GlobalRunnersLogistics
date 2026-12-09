@@ -19,6 +19,8 @@ async function run(req: Request) {
   if (!ok && !devLocal) return new Response("Unauthorized", { status: 401 });
   const started = Date.now();
   const sync = await syncAll();
+  // one-off: pulling a campaign's leads into the CRM, a chunk per tick
+  const leadImport = await import("@/lib/crm/leadsync").then((m) => m.importCampaignChunk(15000)).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
   const nudges = await queueAbandonedNudges();
   const workflows = await processWorkflows();
   const agent = await processAgentQueue();

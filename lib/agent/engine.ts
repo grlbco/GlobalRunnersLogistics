@@ -544,12 +544,21 @@ async function smsSuppressed(phone: string | null) {
   return (count ?? 0) > 0;
 }
 
+/** Resend the "Lead replied" card for a driver (e.g. after their profile was filled in). */
+export async function resendReplyAlert(contactId: string) {
+  const db = adminDb();
+  const { data: c } = await db.from("contacts").select("*").eq("id", contactId).maybeSingle();
+  if (!c) return;
+  const { data: m } = await db.from("messages").select("body").eq("contact_id", contactId).eq("direction", "inbound").order("created_at", { ascending: false }).limit(1).maybeSingle();
+  await replyAlert(c, m?.body ?? "", true);
+}
+
 /** Telegram "Lead replied", once per driver: everything the team needs to know at a glance. */
-async function replyAlert(c: Record<string, unknown> & { id: string }, said: string) {
+async function replyAlert(c: Record<string, unknown> & { id: string }, said: string, force = false) {
   const db = adminDb();
   const { count } = await db.from("activities").select("*", { count: "exact", head: true }).eq("contact_id", c.id).eq("type", "reply_alert");
-  if (count) return;
-  await activity(c.id, "reply_alert", {}, "agent");
+  if (count && !force) return;
+  await activity(c.id, "reply_alert", force ? { resent: true } : {}, "agent");
   const s = (k: string) => (c[k] == null || c[k] === "" ? null : String(c[k]));
   const name = [s("first_name"), s("last_name")].filter(Boolean).join(" ") || "Unknown";
   const phone = s("cell_phone") ?? s("phone");
@@ -564,7 +573,7 @@ async function replyAlert(c: Record<string, unknown> & { id: string }, said: str
     place || s("tier_label") ? `📍 ${esc([place, s("tier_label") ? `Tier ${s("tier_label")}` : null].filter(Boolean).join(" · "))}` : null,
     phone ? `📞 <a href="tel:${esc(phone)}">${esc(fmt(phone))}</a>` : null,
     s("email") ? `✉️ ${esc(s("email"))}` : null,
-    words ? `\n💬 <b>They wrote</b>\n<blockquote>${esc(words)}</blockquote>` : null,
+    `\n💬 <b>They wrote</b>\n<blockquote>${words ? esc(words) : "<i>(empty reply, just their signature)</i>"}</blockquote>`,
     `🤖 Claudia is sending the form link by email${phone ? " and text" : ""}.`,
   ].filter(Boolean) as string[];
   await sendTelegram(lines.join("\n"), [[{ text: "👤 Open in GRL Command", url: `${siteUrl()}/crm/contacts/${c.id}` }]]);

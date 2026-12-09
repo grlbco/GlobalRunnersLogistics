@@ -141,6 +141,20 @@ export async function addLeads(campaignId: string, leads: LeadIn[]) {
   return added;
 }
 
+export type InstantlyLead = {
+  id: string; email: string; first_name?: string | null; last_name?: string | null; company_name?: string | null; phone?: string | null;
+  payload?: Record<string, string | number | boolean | null> | null;
+};
+/** One page (≤100) of a campaign's leads, or the leads with these emails. */
+export async function listLeads(p: { campaign?: string; contacts?: string[]; startingAfter?: string; limit?: number }) {
+  return callJson<{ items: InstantlyLead[]; next_starting_after?: string | null }>("instantly", `${BASE}/leads/list`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ campaign: p.campaign, contacts: p.contacts, starting_after: p.startingAfter, limit: p.limit ?? 100 }),
+    timeoutMs: 30000,
+  });
+}
+
 export async function campaignAnalytics(id: string) {
   const r = await get<Record<string, number | string>[] | Record<string, number | string>>(`/campaigns/analytics?id=${id}`);
   return Array.isArray(r) ? r[0] ?? {} : r;

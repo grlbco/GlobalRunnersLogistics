@@ -34,8 +34,9 @@ export async function sendTelegram(html: string, buttons?: TgButton[][]): Promis
 
 /** The driver's own words from an email reply: drops the quoted thread and signature noise. */
 export function ownWords(said: string, max = 280) {
-  const cut = said.split(/\n\s*On [\s\S]{4,200}?wrote:|\n-{2,}\s*Original Message|\n\s*From: /i)[0];
-  const text = cut.split("\n").filter((l) => !l.trim().startsWith(">")).join(" ").replace(/\s+/g, " ").trim();
+  // stop at the quoted thread or at the signature ("--" line); drop image placeholders like [https://…] from signatures
+  const cut = ("\n" + said).split(/\n\s*On [\s\S]{4,200}?wrote:|\n-{2,}\s*Original Message|\n\s*From: |\n\s*--\s*\n/i)[0];
+  const text = cut.replace(/\[\s*https?:\/\/[^\]\s]+\s*\]/g, " ").split("\n").filter((l) => !l.trim().startsWith(">")).join(" ").replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 

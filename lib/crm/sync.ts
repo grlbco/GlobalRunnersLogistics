@@ -89,6 +89,9 @@ export async function ingestInstantlyEmail(e: instantly.InstantlyEmail): Promise
   if (!contact) {
     if (!inbound) return null;
     contact = await createInboundContact({ email: lead, source: "inbound_email" });
+    // not in the CRM yet (e.g. a new batch): fill the profile from the lead's data in Instantly
+    const { enrichFromInstantly } = await import("./leadsync");
+    await enrichFromInstantly(contact.id, lead);
   }
   const body = (e.body?.text ?? e.content_preview ?? "").trim();
   if (!inbound && e.ue_type !== 1) {

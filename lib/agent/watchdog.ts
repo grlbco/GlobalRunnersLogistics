@@ -151,6 +151,11 @@ export async function watchdog() {
       await sendApplicationAlert(a.contact_id, d.note);
       res.alerts++;
     }
+    if (d.kind === "reply") {
+      const { resendReplyAlert } = await import("@/lib/agent/engine");
+      await resendReplyAlert(a.contact_id);
+      res.alerts++;
+    }
   }
   // 6) Drivers on the call list for 24 h: one reminder to the team
   const { data: toCall } = await db.from("contacts").select("id, first_name, last_name, stage_changed_at").eq("stage", "to_call").lte("stage_changed_at", new Date(now - 24 * 60 * MIN).toISOString()).limit(50);
