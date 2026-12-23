@@ -1,4 +1,5 @@
 import "server-only";
+import { phoneIsBad } from "./phone-numbers";
 import { adminDb } from "./admin";
 import { activity, contactByPhone, moveStage, type Contact } from "./ingest";
 import { company } from "@/content/facts";
@@ -47,6 +48,16 @@ export async function requestCall(p: { contactId?: string | null; phone?: string
   }
   const contact = c!;
 
+  // Their number was marked as not working. With a number typed in, that's the answer we were waiting for (alert + call task included).
+  const { data: b } = await db.from("contacts").select("bad_phones").eq("id", contact.id).maybeSingle();
+  contact.bad_phones = (b?.bad_phones as string[] | null) ?? [];
+  const waiting = contact.stage === "bad_number" || phoneIsBad(contact);
+  if (waiting && p.phone) {
+    const { receiveNumber } = await import("./phonefix");
+    await receiveNumber(contact.id, { phone: p.phone, same: contact.bad_phones.includes(p.phone), others: [] }, { via: "form" });
+    return { ok: true, inHours: inCallHours(await getCallHours()), kenPhone: company.phone.display, contactId: contact.id };
+  }
+
   // one alert per driver per 15 minutes (double taps, repeated texts)
   const { count } = await db.from("activities").select("*", { count: "exact", head: true }).eq("contact_id", contact.id).eq("type", "call_requested").gte("created_at", new Date(Date.now() - 15 * 60_000).toISOString());
   const hours = await getCallHours();
@@ -56,7 +67,7 @@ export async function requestCall(p: { contactId?: string | null; phone?: string
   const noForm = p.reason === "no_form";
   // "To call": the team calls them, the form chase stops (they asked for a call or won't do forms).
   await moveStage(contact, "to_call", p.source);
-  await db.from("followups").update({ status: "cancelled" }).eq("contact_id", contact.id).eq("status", "pending");
+  if (!waiting) await db.from("followups").update({ status: "cancelled" }).eq("contact_id", contact.id).eq("status", "pending"); // still need their number: keep asking
   await activity(contact.id, "call_requested", { source: p.source, in_hours: inHours, reason: p.reason ?? "asked" }, p.source);
   const who = [contact.first_name, contact.last_name].filter(Boolean).join(" ") || "driver";
   await db.from("tasks").insert({ contact_id: contact.id, title: noForm ? `📞 CALL: ${who} won't fill out the form` : `📞 CALL NOW: ${who} asked for a call`, due_at: new Date().toISOString(), created_by: "workflow" });
@@ -64,7 +75,7 @@ export async function requestCall(p: { contactId?: string | null; phone?: string
   const name = [contact.first_name, contact.last_name].filter(Boolean).join(" ") || "A driver";
   const phone = contact.cell_phone ?? contact.phone ?? p.phone ?? "";
   const link = `${siteUrl()}/crm/contacts/${contact.id}`;
-  await sendTelegram(`📞 <b>${noForm ? "TO CALL" : "Call now"}: ${esc(name)}</b>${noForm ? " · won't fill out the form" : ""}${contact.state ? ` (${esc(contact.state)})` : ""}\n<a href="tel:${esc(phone)}">${esc(phoneDisplay(phone) ?? phone)}</a>\nAsked via ${esc(p.source.replace(/_/g, " "))}${inHours ? "" : "\n⏰ After hours: told them you'll call first thing."}\n\n<a href="${link}">Open in GRL Command</a>`);
+  await sendTelegram(`📞 <b>${noForm ? "TO CALL" : "Call now"}: ${esc(name)}</b>${noForm ? " · won't fill out the form" : ""}${contact.state ? ` (${esc(contact.state)})` : ""}\n<a href="tel:${esc(phone)}">${esc(phoneDisplay(phone) ?? phone)}</a>${waiting ? " ⚠️ marked as not working, the assistant is asking for the right one" : ""}\nAsked via ${esc(p.source.replace(/_/g, " "))}${inHours ? "" : "\n⏰ After hours: told them you'll call first thing."}\n\n<a href="${link}">Open in GRL Command</a>`);
   const kenCell = process.env.NOTIFY_SMS_TO;
   const { isSendingOn } = await import("./sending");
   if (kenCell && (await isSendingOn())) {
@@ -75,8 +86,8 @@ export async function requestCall(p: { contactId?: string | null; phone?: string
   // let the driver know (only by text when they agreed to texts)
   if (p.notifyDriver !== false && contact.sms_consent && !contact.do_not_contact) {
     const body = inHours
-      ? `Got it${contact.first_name ? ` ${contact.first_name}` : ""}, we're calling you in a few minutes from ${company.phone.vanity} (${company.phone.display}). Save the number so you pick up.`
-      : `Got it${contact.first_name ? ` ${contact.first_name}` : ""}. We're done for today, we'll call you first thing in the morning from ${company.phone.vanity} (${company.phone.display}).`;
+      ? `Got it${contact.first_name ? ` ${contact.first_name}` : ""}, we're calling you in a few minutes from ${company.phone.vanity} ${company.phone.display}. Save the number so you pick up.`
+      : `Got it${contact.first_name ? ` ${contact.first_name}` : ""}. We're done for today, we'll call you first thing in the morning from ${company.phone.vanity} ${company.phone.display}.`;
     await db.from("outbox").insert({ contact_id: contact.id, channel: "sms", author: "workflow", body, status: "pending", send_after: new Date(Date.now() + 5000).toISOString(), is_reply: true });
   }
   const { emit } = await import("@/lib/automations/engine");

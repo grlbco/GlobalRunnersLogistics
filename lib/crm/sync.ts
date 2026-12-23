@@ -7,6 +7,8 @@ import * as quo from "@/lib/integrations/quo";
 import { emit } from "@/lib/automations/engine";
 import * as instantly from "@/lib/integrations/instantly";
 import { ownReply } from "@/lib/agent/engine";
+import { awaitingNumber, numberGiven, phoneIsBad } from "./phone-numbers";
+import { reachedUsFrom, takeNumber } from "./phonefix";
 
 /**
  * Pull-based sync (works locally with no public URL) + the handlers webhooks call.
@@ -59,6 +61,8 @@ export async function ingestQuoMessage(m: quo.QuoMessage): Promise<string | null
     return id;
   }
   // Texting us first = consent to reply by text (TCPA: responding to an inbound message).
+  contact = await reachedUsFrom(contact, other, "text", m.createdAt); // the number we thought was dead works
+  contact = await takeNumber(contact, m.text ?? "", "text");
   await moveStage(contact, "replied", "quo", { sms_consent: true, ...(contact.cell_phone ? {} : { cell_phone: other }) });
   await enqueueAgent(contact.id, id, "text_received");
   await emit("text_received", contact.id, {});
@@ -122,11 +126,18 @@ export async function ingestInstantlyEmail(e: instantly.InstantlyEmail): Promise
   }
   // Consent to text from an email: they gave us their cell, or asked us to text them (TCPA prior express consent).
   const own = ownWords(body);
-  const given = own.match(/(?:\+?1[\s.-]?)?\(?([2-9]\d{2})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})\b/);
+  // Waiting for a number (stage Wrong number): this is the moment. Card moves, team is alerted, emails stop.
+  const waiting = awaitingNumber(contact);
+  contact = await takeNumber(contact, own, "email");
+  const given = waiting ? null : numberGiven(own);
   const askedText = /\b(text|txt|sms)\s+(me|is fine|works|is better|ok)\b|\byou can text\b|\bok(ay)?\s+to\s+text\b/i.test(own);
   const extra: Record<string, unknown> = {};
-  if (given) Object.assign(extra, { cell_phone: `+1${given[1]}${given[2]}${given[3]}` });
-  if ((given || (askedText && (contact.cell_phone || contact.phone))) && !contact.sms_consent) {
+  if (given) {
+    Object.assign(extra, { cell_phone: given.phone });
+    const before = contact.cell_phone ?? contact.phone;
+    if (before && before !== given.phone) await activity(contact.id, "phone_updated", { phone: given.phone, old: before }, "instantly");
+  }
+  if ((given || (askedText && !phoneIsBad(contact) && (contact.cell_phone || contact.phone))) && !contact.sms_consent) {
     Object.assign(extra, { sms_consent: true, sms_consent_source: given ? "gave cell by email" : "asked to be texted by email" });
     await activity(contact.id, "sms_consent", { source: extra.sms_consent_source }, "instantly");
   }
@@ -201,7 +212,7 @@ export async function handleInstantlyStatus(event: { event_type: string; lead_em
 export async function ingestDirectEmail(e: { id: string; from: string; subject: string; text: string }): Promise<string | null> {
   const email = (e.from.match(/<([^>]+)>/)?.[1] ?? e.from).trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+$/.test(email)) return null;
-  const contact = (await contactByEmail(email)) ?? (await createInboundContact({ email, source: "inbound_email" }));
+  let contact = (await contactByEmail(email)) ?? (await createInboundContact({ email, source: "inbound_email" }));
   const body = ownWords(e.text).trim() || e.text.trim();
   const id = await recordMessage({ contactId: contact.id, channel: "email", direction: "inbound", author: "lead", subject: e.subject || null, body, externalId: `resend-in:${e.id}`, status: "received", meta: { via: "resend" } });
   if (!id) return null;
@@ -210,6 +221,7 @@ export async function ingestDirectEmail(e: { id: string; from: string; subject: 
     await moveStage(contact, "unsubscribed", "email");
     return id;
   }
+  contact = await takeNumber(contact, body, "email");
   await moveStage(contact, "replied", "email");
   await enqueueAgent(contact.id, id, "email_received");
   await emit("email_received", contact.id, {});

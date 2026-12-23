@@ -1,6 +1,7 @@
 import { clsx } from "clsx";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { stageLabel } from "@/lib/crm/stages";
+import { phoneDisplay } from "@/lib/crm/format";
 
 export type Item =
   | { kind: "message"; at: string; channel: string; direction: string; author: string; subject: string | null; body: string; status: string }
@@ -57,11 +58,15 @@ export function TimelineItem({ it }: { it: Item }) {
       </li>
     );
   }
-  const d = it.data as { from?: string; to?: string; form_name?: string; source?: string; items?: string[]; label?: string; file?: string; by?: string; reason?: string; how?: string };
+  const d = it.data as { from?: string; to?: string; form_name?: string; source?: string; items?: string[]; label?: string; file?: string; by?: string; reason?: string; how?: string; phone?: string | null; old?: string | null; via?: string; again?: boolean; emails?: number };
   const text =
     it.type === "stage_changed" ? `Moved from ${stageLabel(d.from ?? "")} to ${stageLabel(d.to ?? "")}` :
     it.type === "form_submitted" ? `Submitted the form "${d.form_name ?? "form"}"` :
     it.type === "sms_consent" ? `Agreed to texts (${d.source ?? "consent"})` :
+    it.type === "number_bad" ? `Number doesn't work${d.phone ? `: ${phoneDisplay(d.phone)}` : ""}. The assistant is asking for the right one by email` :
+    it.type === "number_received" ? (d.again ? `Driver says ${phoneDisplay(d.phone)} is right, call again` : `New number: ${phoneDisplay(d.phone)}${d.old ? ` (was ${phoneDisplay(d.old)})` : ""}`) :
+    it.type === "number_not_received" ? `No number after ${d.emails ?? 7} emails` :
+    it.type === "phone_updated" ? `Phone changed to ${phoneDisplay(d.phone)}${d.old ? ` (was ${phoneDisplay(d.old)})` : ""}` :
     it.type === "taken_over" ? "Taken over by a person" :
     it.type === "assistant_resumed" ? "Handed back to the assistant" :
     it.type === "form_link_shared" ? `Application form link ${d.how === "manual" ? "marked as sent" : d.how === "sms" ? "texted" : "emailed"} by the team` :

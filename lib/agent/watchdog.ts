@@ -158,12 +158,15 @@ export async function watchdog() {
     }
   }
   // 6) Drivers on the call list for 24 h: one reminder to the team
-  const { data: toCall } = await db.from("contacts").select("id, first_name, last_name, stage_changed_at").eq("stage", "to_call").lte("stage_changed_at", new Date(now - 24 * 60 * MIN).toISOString()).limit(50);
+  const { data: toCall } = await db.from("contacts").select("id, first_name, last_name, stage, stage_changed_at").in("stage", ["to_call", "new_number"]).lte("stage_changed_at", new Date(now - 24 * 60 * MIN).toISOString()).limit(50);
   for (const c of toCall ?? []) {
     if (!(await once(c.id, "to_call_24h", String(c.stage_changed_at)))) continue;
-    await alert(c, "Still on the call list", "This driver has been waiting for a call for 24 hours. Call them, then move the card (Qualified, With the team, Nurture, or back to Form sent).", false);
+    await alert(c, c.stage === "new_number" ? "New number, not called yet" : "Still on the call list", `${c.stage === "new_number" ? "They sent a new number 24 hours ago and the card hasn't moved." : "This driver has been waiting for a call for 24 hours."} Call them, then move the card (Qualified, With the team, Nurture, or back to Form sent). If the number doesn't work, drop the card in Wrong number.`, false);
     res.alerts++;
   }
+  // 6b) Wrong number: every card keeps its daily email until the driver answers or 7 went out
+  const { phoneFixWatch } = await import("@/lib/crm/phonefix");
+  Object.assign(res, { phoneFix: await phoneFixWatch().catch((e) => { console.error("phone fix watch", e); return null; }) });
   // 7) Document links still missing files: a friendly text to the driver after 1 and 3 days (texts we start wait for 8am),
   //    and one heads-up to the team after 3 days.
   const { data: openDocs } = await db

@@ -98,6 +98,11 @@ export async function handleSubmission(input: { slug: string; answers: Answers; 
 
   const { data: sub } = await db.from("crm_form_submissions").insert({ form_id: form.id, contact_id: contact.id, data: answers, meta: { ...input.meta, locale: input.locale ?? "en" } }).select("id").single();
 
+  // Wrong number: a number in any of our forms is the one we were waiting for.
+  if (contact.stage === "bad_number" && profile.cell_phone) {
+    const { receiveNumber } = await import("@/lib/crm/phonefix");
+    contact = (await receiveNumber(contact.id, { phone: profile.cell_phone, same: false, others: [] }, { via: "form" })) ?? contact;
+  }
   const stage = rules.stage && STAGE_KEYS.includes(rules.stage as Stage) ? (rules.stage as Stage) : contact.stage;
   contact = await moveStage(contact, stage, `form:${form.slug}`, patch);
   if (consent) await activity(contact.id, "sms_consent", { source: `form: ${form.name}` }, `form:${form.slug}`);

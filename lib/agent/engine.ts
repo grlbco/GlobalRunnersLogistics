@@ -10,7 +10,9 @@ import { localTime } from "@/lib/crm/timezones";
 import { company } from "@/content/facts";
 import { chatJson, chatText, extractJson, type ChatMsg } from "@/lib/integrations/deepseek";
 import { checkReply } from "./checks";
-import { STAGES_AGENT_MAY_SET, buildMessages, type Turn } from "./prompt";
+import { STAGES_AGENT_MAY_SET, buildMessages, type PhoneFixCtx, type Turn } from "./prompt";
+import { phoneFixFallback, phoneIsBad, primaryPhone, saysNumberIsRight } from "@/lib/crm/phone-numbers";
+import { phoneDisplay } from "@/lib/crm/format";
 
 const str = z.preprocess((v) => (v === undefined || v === null ? null : String(v)), z.string().nullable());
 // Models sometimes put an email body under "body"/"email"/"message": fold those into replies.
@@ -101,7 +103,7 @@ export function looksLikeYes(body: string | null | undefined) {
 const linkRecentlySent = (turns: Turn[], url: string) => turns.filter((t) => t.direction === "outbound").slice(-2).some((t) => t.body.includes(url));
 const NURTURE_GAP_H = 30 * 24;
 const NURTURE_MAX = 3;
-export type FollowupKind = "nudge" | "chase" | "chase_extra" | "nurture";
+export type FollowupKind = "nudge" | "chase" | "chase_extra" | "nurture" | "phone_fix";
 // Asking for a person, legal words, threats. ("are you human?" / "is this a scam?" get an honest answer instead.)
 // Checked on the driver's OWN words only (never the quoted email, which mentions "Ken, our hiring manager").
 // A bare "manager" isn't enough ("I was a fleet manager"): it has to be a request for one.
@@ -115,6 +117,8 @@ export const HUMAN_WORDS = new RegExp([
   // legal / safety words (hand-off)
   String.raw`\b(lawyer|attorney|sue (you|your)|lawsuit|(file|filing|make|making) a complaint|harass\w*|police|report you)\b`,
 ].join("|"), "i");
+/** Just the legal / safety part: "can someone call me" is good news from a driver whose number we're asking for. */
+export const LEGAL_WORDS = /\b(lawyer|attorney|sue (you|your)|lawsuit|(file|filing|make|making) a complaint|harass\w*|police|report you)\b/i;
 
 /** Moves a follow-up time into a good texting window in the driver's zone: 10-11am or 5-6:30pm, Mon-Sat. */
 export function inGoodWindow(due: Date, tz: string | null): Date {
@@ -175,6 +179,12 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     const settings = await getAssistantSettings();
     const { data: c } = await db.from("contacts").select("*").eq("id", input.contactId).single();
     if (!c) return { action: "ignored", reason: "contact not found" };
+    // Wrong number: the assistant asks for the right one, by email only. New number: the team is about to call.
+    const phoneFix = input.followupKind === "phone_fix";
+    const numberStage = c.stage === "bad_number" || c.stage === "new_number";
+    const badPhone = phoneIsBad(c);
+    if (badPhone) c.sms_consent = false; // for this run: never text a number that doesn't work
+    if (phoneFix && !dry && c.stage !== "bad_number") return (await log({ action: "ignored", decision: { reason: "card left Wrong number" } }), { action: "ignored", reason: "Card is no longer in Wrong number" });
     if (!dry) {
       if (!settings.enabled) return (await log({ action: "ignored", decision: { reason: "assistant is off" } }), { action: "ignored", reason: "Assistant is off" });
       if (c.agent_mode !== "auto") return (await log({ action: "ignored", decision: { reason: "manual" } }), { action: "ignored", reason: "A person is handling this driver" });
@@ -202,7 +212,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       // Daily cap is for messages we start (follow-ups). Answering a driver who wrote is never capped.
       const proactive = input.trigger === "followup" || input.trigger === "form_abandoned";
       const { count } = proactive ? await db.from("outbox").select("*", { count: "exact", head: true }).eq("contact_id", c.id).eq("author", "agent").eq("is_reply", false).gte("created_at", since).neq("status", "cancelled") : { count: 0 };
-      if (proactive && (count ?? 0) >= Math.max(settings.max_per_day, 4)) return (await log({ action: "ignored", decision: { reason: "daily limit" } }), { action: "ignored", reason: "Daily message limit reached for this driver" });
+      if (proactive && !phoneFix && (count ?? 0) >= Math.max(settings.max_per_day, 4)) return (await log({ action: "ignored", decision: { reason: "daily limit" } }), { action: "ignored", reason: "Daily message limit reached for this driver" });
     }
 
     // Context
@@ -232,8 +242,8 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     // from them is a yes too, so they get the full workflow (answer + link by email + texts + chase).
     const markedInterested = c.stage === "interested";
     // On the call list, or collecting documents after the call: the form chase is over.
-    const onCallList = c.stage === "to_call" || c.stage === "documents";
-    if (!dry && lastInboundTurn && input.trigger !== "followup" && HUMAN_WORDS.test(ownLast)) {
+    const onCallList = c.stage === "to_call" || c.stage === "documents" || numberStage;
+    if (!dry && lastInboundTurn && input.trigger !== "followup" && (numberStage ? LEGAL_WORDS : HUMAN_WORDS).test(ownLast)) {
       await handoff(c, `Driver wrote: "${ownLast.slice(0, 200)}"`);
       await log({ action: "handed_off", decision: { reason: "hand-off words" } });
       return { action: "handed_off", reason: "hand-off words" };
@@ -241,14 +251,17 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     // No endless loops: 14+ assistant messages in 7 days while the driver keeps talking but never fills the form → a person takes it.
     if (!dry && !input.simTurns && (input.trigger === "text_received" || input.trigger === "email_received")) {
       const since7 = new Date(Date.now() - 7 * 86400_000).toISOString();
-      const { count: sent7 } = await db.from("messages").select("*", { count: "exact", head: true }).eq("contact_id", c.id).eq("author", "agent").gte("created_at", since7);
+      // while asking for a number, the daily emails don't count as conversation
+      const { count: sent7 } = numberStage
+        ? await db.from("outbox").select("*", { count: "exact", head: true }).eq("contact_id", c.id).eq("author", "agent").eq("is_reply", true).eq("status", "sent").gte("created_at", since7)
+        : await db.from("messages").select("*", { count: "exact", head: true }).eq("contact_id", c.id).eq("author", "agent").gte("created_at", since7);
       if ((sent7 ?? 0) >= 14) {
         await handoff(c, "Long conversation without the form (14+ assistant messages in 7 days)");
         await log({ action: "handed_off", decision: { reason: "conversation limit" } });
         return { action: "handed_off", reason: "conversation limit" };
       }
     }
-    if (link.form.completed && input.trigger !== "test" && input.trigger !== "text_received" && input.trigger !== "email_received" && input.trigger !== "form_submitted")
+    if (link.form.completed && !phoneFix && input.trigger !== "test" && input.trigger !== "text_received" && input.trigger !== "email_received" && input.trigger !== "form_submitted")
       return (await log({ action: "ignored", decision: { reason: "form already completed" } }), { action: "ignored", reason: "Form already completed" });
 
     // Reply on the channel they used; follow-ups prefer text when allowed.
@@ -263,7 +276,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     // email reply is positive (owner's decision 2026-11-15); the first text carries the STOP line.
     let alsoText = false;
     let mayTextNew = false; // texting not on yet, but turns on if this reply is a yes
-    if (!dry && input.trigger === "email_received" && (c.cell_phone || c.phone) && !c.do_not_contact) {
+    if (!dry && input.trigger === "email_received" && !numberStage && !badPhone && (c.cell_phone || c.phone) && !c.do_not_contact) {
       mayTextNew = !c.sms_consent && !(await smsSuppressed(c.cell_phone || c.phone));
       if (c.sms_consent || mayTextNew) {
         const { count: recentSms } = await db.from("messages").select("*", { count: "exact", head: true }).eq("contact_id", c.id).eq("channel", "sms").eq("direction", "outbound").gte("created_at", new Date(Date.now() - 12 * 3600_000).toISOString());
@@ -283,7 +296,15 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     const otherForms = (subs ?? []).map((s) => `${(s.form as unknown as { name: string } | null)?.name ?? "form"} (${s.created_at.slice(0, 10)})`);
     const docLink = await documentLinkFor(c.id);
     const extraUrls = docLink ? [docLink.url] : [];
-    const base = { docLink, name, city: c.city, state: c.state, localTime: localTime(c.timezone), stage: c.stage, channel, smsConsent: c.sms_consent, hasPhone: !!(c.cell_phone || c.phone), formUrl: link.url, form: link.form, memory: { facts: (mem?.facts as Record<string, unknown>) ?? {}, summary: mem?.summary, next_step: mem?.next_step }, turns, trigger: promptTrigger, followupAttempt: input.followupAttempt, followupKind: input.followupKind, chaseTotal: CHASE.length, alsoText, formSubmitted: input.formSubmitted, otherForms, kenAvailable };
+    const shown = (p: string | null | undefined) => phoneDisplay(p) ?? null;
+    const lastBad = badPhone ? primaryPhone(c) : (c.bad_phones as string[] | null)?.at(-1);
+    let phoneCtx: PhoneFixCtx | undefined;
+    if (numberStage || badPhone) {
+      const { count: confirmed } = await db.from("activities").select("*", { count: "exact", head: true }).eq("contact_id", c.id).eq("type", "number_received").contains("data", { again: true });
+      phoneCtx = { state: c.stage === "new_number" ? "got" : "waiting", tried: shown(lastBad), current: c.stage === "new_number" ? shown(primaryPhone(c)) : null, confirmedBefore: !!confirmed };
+    }
+    const extraAllowed = phoneCtx ? [phoneCtx.tried, phoneCtx.current].filter((x): x is string => !!x) : [];
+    const base = { phoneFix: phoneCtx, docLink, name, city: c.city, state: c.state, localTime: localTime(c.timezone), stage: c.stage, channel, smsConsent: c.sms_consent, hasPhone: !!(c.cell_phone || c.phone), formUrl: link.url, form: link.form, memory: { facts: (mem?.facts as Record<string, unknown>) ?? {}, summary: mem?.summary, next_step: mem?.next_step }, turns, trigger: promptTrigger, followupAttempt: input.followupAttempt, followupKind: input.followupKind, chaseTotal: CHASE.length, alsoText, formSubmitted: input.formSubmitted, otherForms, kenAvailable };
 
     // Decide: JSON first (2 tries with the checker's feedback), then a plain-text fallback so a driver is never left hanging.
     const messages: ChatMsg[] = buildMessages(base);
@@ -299,7 +320,14 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       return channel === "email" ? (raw.length ? [raw.join("\n\n")] : []) : raw.slice(0, 3);
     };
     for (let attempt = 0; attempt < 2 && !decision; attempt++) {
-      const r = await chatJson(messages, { temperature: attempt ? 0.5 : 0.8 });
+      let r: Awaited<ReturnType<typeof chatJson>>;
+      try {
+        r = await chatJson(messages, { temperature: attempt ? 0.5 : 0.8 });
+      } catch (e) {
+        if (!phoneFix) throw e;
+        problems = [`AI unavailable: ${e instanceof Error ? e.message.slice(0, 200) : e}`];
+        break; // the day's email still goes out, with fixed wording
+      }
       track(r);
       raw = r.content;
       let parsed: Decision;
@@ -310,15 +338,20 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
         messages.push({ role: "assistant", content: r.content.slice(0, 2000) }, { role: "user", content: "[INSTRUCTION] That wasn't valid JSON. Return ONLY the JSON object, nothing else." });
         continue;
       }
+      // "The number is right" has to be in their words, not just in the model's label.
+      if (parsed.intent === "number_ok" && !saysNumberIsRight(ownLast)) parsed.intent = "question";
       const parts = partsOf(parsed);
       if (!parts.length || parsed.handoff) { decision = parsed; problems = []; break; }
-      const bad = parts.flatMap((t) => checkReply(t, { channel, formUrl: link.url, extraUrls }).problems);
+      const bad = parts.flatMap((t) => checkReply(t, { channel, formUrl: link.url, extraUrls, extraAllowed }).problems);
       const replyTrig = input.trigger === "email_received" || input.trigger === "text_received";
       const saidYes = replyTrig && !NEGATIVE_INTENTS.includes(parsed.intent) && (POSITIVE_INTENTS.includes(parsed.intent) || parsed.stage === "interested" || markedInterested || looksLikeYes(lastInboundTurn?.body));
       const chasing = input.trigger === "followup" && (input.followupKind === "chase" || input.followupKind === "chase_extra");
       const engaged = replyTrig && !NEGATIVE_INTENTS.includes(parsed.intent) && !linkRecentlySent(turns, link.url);
       const callPath = onCallList || CALL_INTENTS.includes(parsed.intent);
-      if (CALL_INTENTS.includes(parsed.intent) && !parts.some((t) => t.includes(company.phone.display))) bad.push(`tell them one of our team members will call them soon, and give our number in case they want to call us: ${company.phone.vanity} (${company.phone.display})`);
+      if (!numberStage && CALL_INTENTS.includes(parsed.intent) && !parts.some((t) => t.includes(company.phone.display))) bad.push(`tell them one of our team members will call them soon, and give our number in case they want to call us: ${company.phone.vanity} ${company.phone.display}`);
+      // Waiting for a number: every message asks for it (unless they said no, or say the number we have is right).
+      if (c.stage === "bad_number" && ![...NEGATIVE_INTENTS, "number_ok"].includes(parsed.intent) && !parts.some((t) => /\bnumber\b/i.test(t))) bad.push("ask for a phone number that works (use the word number)");
+      if (phoneFix && parts.some((t) => t.includes(link.url))) bad.push("no form link in this email, only ask for their number");
       // Drivers on the call list get a call, not the form.
       if (!callPath && !link.form.completed && !parts.some((t) => t.includes(link.url))) {
         if (saidYes) bad.push(`the driver said yes, so this reply must include the form link ${link.url} (don't ask whether to send it, send it)`);
@@ -330,13 +363,18 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       problems = bad;
       messages.push({ role: "assistant", content: r.content.slice(0, 2000) }, { role: "user", content: `[INSTRUCTION] Your texts broke these rules: ${bad.join("; ")}. Rewrite them so every rule is followed. Return the full JSON again.` });
     }
+    if (!decision && phoneFix) {
+      const first = (c.first_name ?? "").trim().split(/\s+/)[0] || null;
+      decision = { intent: "other", replies: [phoneFixFallback(input.followupAttempt ?? 1, first, shown(lastBad))], sms_replies: [], facts: {}, stage: null, followup_hours: null, summary: mem?.summary ?? null } as Decision;
+      problems = [...problems, "fixed wording used"];
+    }
     if (!decision) {
       // Plain-text fallback: just the reply, no JSON.
       const r = await chatText([...buildMessages(base).slice(0, -1), { role: "user", content: `[INSTRUCTION] Reply to their latest message on ${channel}. Write ONLY the message text${channel === "sms" ? " (1-2 short sentences, under 200 characters)" : ""}, nothing else. No em dashes.` }], { temperature: 0.6, maxTokens: 400 });
       track(r);
       const text = clean(r.content.replace(/^["']|["']$/g, ""));
-      const check = checkReply(text, { channel, formUrl: link.url, extraUrls });
-      if (text && check.ok) decision = { intent: "other", replies: [text], facts: {}, stage: null, followup_hours: null } as Decision;
+      const check = checkReply(text, { channel, formUrl: link.url, extraUrls, extraAllowed });
+      if (text && check.ok) decision = { intent: "other", replies: [text], sms_replies: [], facts: {}, stage: null, followup_hours: null } as Decision;
       else problems = [...problems, ...check.problems.map((x) => `fallback: ${x}`)];
     }
     const meta = { model, tokens_in: tokensIn, tokens_out: tokensOut, cost_usd: costUsd, latency_ms: latency };
@@ -370,9 +408,17 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       return { action: "unsubscribed", decision };
     }
     const callPath = onCallList || CALL_INTENTS.includes(decision.intent);
-    if (CALL_INTENTS.includes(decision.intent)) {
+    // In "Wrong number" there's nothing to call yet; in "New number" the team was told a moment ago (remind them if it's been an hour).
+    const callable = !numberStage || (c.stage === "new_number" && Date.now() - new Date(c.stage_changed_at).getTime() > 3600_000);
+    if (CALL_INTENTS.includes(decision.intent) && callable) {
       const { requestCall } = await import("@/lib/crm/callme");
       await requestCall({ contactId: c.id, source: "assistant", notifyDriver: false, reason: decision.intent === "no_form" ? "no_form" : "asked" }); // the assistant's own reply tells the driver
+    }
+    // "No, that's my number, try again": the team gets it back with an alert.
+    if (c.stage === "bad_number" && decision.intent === "number_ok" && input.trigger !== "followup") {
+      const { confirmNumber } = await import("@/lib/crm/phonefix");
+      await confirmNumber(c.id, lastInboundTurn?.body ?? "");
+      c.stage = "new_number";
     }
     if (decision.intent === "wrong_person") {
       await suppress(c as Contact, channel, "wrong_person");
@@ -393,13 +439,22 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
         const { setInterest } = await import("@/lib/integrations/instantly");
         await setInterest(c.email, 1).catch((e) => console.error("instantly interest", e));
       }
-      await replyAlert(c, lastInboundTurn?.body ?? "");
+      if (!numberStage) await replyAlert(c, lastInboundTurn?.body ?? "");
     }
 
     if (decision.handoff) {
       await handoff(c, decision.handoff);
       await log({ action: "handed_off", decision, ...meta });
       return { action: "handed_off", decision, reason: decision.handoff };
+    }
+
+    // Writing takes a few seconds. If their number came in (or the card was moved) meanwhile, don't ask for it.
+    if (c.stage === "bad_number" && !dry) {
+      const { data: live } = await db.from("contacts").select("stage").eq("id", c.id).maybeSingle();
+      if (live?.stage === "new_number" || (phoneFix && live?.stage !== "bad_number")) {
+        await log({ action: "ignored", decision: { reason: "card left Wrong number while writing" }, ...meta });
+        return { action: "ignored", reason: "Card is no longer in Wrong number" };
+      }
     }
 
     let action = "no_reply";
@@ -461,7 +516,11 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       await db.from("followups").update({ status: "cancelled" }).eq("contact_id", c.id).eq("status", "pending");
       const done = callPath || ["not_interested", "stop", "wrong_person", "owner_operator"].includes(decision.intent) || decision.stage === "not_interested";
       const linkOut = link.form.sent || [...parts].some((t) => t.includes(link.url)) || decision.sms_replies.some((t) => t.includes(link.url));
-      if (!done && !link.form.completed) await scheduleNext(c, { linkOut, kind: input.trigger === "followup" ? input.followupKind ?? "nudge" : null, attempt: input.followupAttempt ?? 0, maxNudges: settings.max_followups });
+      // Still no number: they may have asked something, so answer now and ask again tomorrow.
+      if (c.stage === "bad_number" && !NEGATIVE_INTENTS.includes(decision.intent) && decision.stage !== "not_interested") {
+        const { planPhoneFix } = await import("@/lib/crm/phonefix");
+        await planPhoneFix(c.id);
+      } else if (!done && !link.form.completed) await scheduleNext(c, { linkOut, kind: input.trigger === "followup" ? input.followupKind ?? "nudge" : null, attempt: input.followupAttempt ?? 0, maxNudges: settings.max_followups });
     }
 
     await log({ action, decision, reply: parts.join("\n\n") || null, checks: { problems }, ...meta });
@@ -475,7 +534,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
 
 /** Email can only go out as a reply in an existing Instantly thread (the first email always comes from a campaign). */
 /** Can we email this driver at all? An Instantly thread, or direct email through Resend. */
-async function canEmailContact(contactId: string) {
+export async function canEmailContact(contactId: string) {
   const { resendConfigured } = await import("@/lib/integrations/resend");
   return resendConfigured() || hasEmailThread(contactId);
 }
@@ -629,7 +688,8 @@ export async function processAgentQueue(limit = 10) {
     // A failed follow-up must not end the chase: try again in 15 min, 3 times, then the watchdog alerts the team.
     const tries = (f.tries ?? 0) + 1;
     if (r.action === "failed" && tries < 3) await db.from("followups").update({ status: "pending", tries, due_at: new Date(Date.now() + 15 * 60_000).toISOString() }).eq("id", f.id);
-    else await db.from("followups").update({ status: r.action === "failed" ? "failed" : "done", tries }).eq("id", f.id);
+    // An "ask for the number" email that couldn't run today (someone on the team is talking to them) doesn't use up a day.
+    else await db.from("followups").update({ status: r.action === "failed" ? "failed" : f.kind === "phone_fix" && r.action === "ignored" ? "cancelled" : "done", tries }).eq("id", f.id);
     out.push({ contactId: f.contact_id, action: `followup:${r.action}` });
   }
   return out;

@@ -7,7 +7,7 @@ import type { Stage } from "./stages";
  * so a message is stored once (unique external id) and stage moves stay forward-only.
  */
 const RANK: Record<Stage, number> = {
-  new: 0, contacted: 1, replied: 2, interested: 3, form_sent: 4, chasing: 4.5, to_call: 4.8, applied: 5, qualified: 6, documents: 6.5, sent_to_ken: 7, hired: 8,
+  new: 0, contacted: 1, replied: 2, interested: 3, form_sent: 4, chasing: 4.5, to_call: 4.8, bad_number: 4.85, new_number: 4.9, applied: 5, qualified: 6, documents: 6.5, sent_to_ken: 7, hired: 8,
   nurture: 1.5, not_fit: 9, not_interested: 9, unsubscribed: 10, bounced: 10,
 };
 const TERMINAL = new Set<Stage>(["hired", "not_fit", "unsubscribed", "bounced"]);
@@ -19,8 +19,8 @@ export function advance(current: Stage, next: Stage): Stage {
   return RANK[next] > RANK[current] ? next : current;
 }
 
-export type Contact = { id: string; stage: Stage; email: string | null; phone: string | null; cell_phone: string | null; do_not_contact: boolean; sms_consent: boolean; agent_mode: string; first_name: string | null };
-const COLS = "id, stage, email, phone, cell_phone, do_not_contact, sms_consent, agent_mode, first_name";
+export type Contact = { id: string; stage: Stage; email: string | null; phone: string | null; cell_phone: string | null; do_not_contact: boolean; sms_consent: boolean; agent_mode: string; first_name: string | null; bad_phones?: string[] | null };
+const COLS = "id, stage, email, phone, cell_phone, do_not_contact, sms_consent, agent_mode, first_name, bad_phones";
 
 export async function contactByEmail(email: string): Promise<Contact | null> {
   const { data } = await adminDb().from("contacts").select(COLS).eq("email", email.toLowerCase()).maybeSingle();

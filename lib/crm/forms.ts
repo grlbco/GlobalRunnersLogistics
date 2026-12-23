@@ -10,10 +10,10 @@ const TOKEN = /^[0-9a-f]{24}$/;
 export async function prefillForToken(token?: string | null): Promise<Prefill | null> {
   if (!token || !TOKEN.test(token)) return null;
   const db = adminDb();
-  const { data } = await db.from("form_links").select("contact:contacts(first_name, last_name, cell_phone, phone, email)").eq("token", token).maybeSingle();
-  const c = data?.contact as unknown as { first_name: string | null; last_name: string | null; cell_phone: string | null; phone: string | null; email: string | null } | null;
+  const { data } = await db.from("form_links").select("contact:contacts(first_name, last_name, cell_phone, phone, email, bad_phones)").eq("token", token).maybeSingle();
+  const c = data?.contact as unknown as { first_name: string | null; last_name: string | null; cell_phone: string | null; phone: string | null; email: string | null; bad_phones: string[] | null } | null;
   if (!c) return null;
-  const phone = c.cell_phone ?? c.phone;
+  const phone = [c.cell_phone, c.phone].find((p) => p && !(c.bad_phones ?? []).includes(p)); // never prefill a number that doesn't work
   return {
     first_name: c.first_name ?? undefined,
     last_name: c.last_name ?? undefined,
@@ -90,6 +90,9 @@ export async function completeForm(f: Completion): Promise<string | null> {
     ...(f.sms_consent ? { sms_consent: true } : {}),
   };
   if (f.email && !contact.email) patch.email = f.email.toLowerCase();
+  // They typed this number themselves (a dead one is never prefilled), so it isn't on the "doesn't work" list any more.
+  const { data: b } = await db.from("contacts").select("bad_phones").eq("id", contact.id).maybeSingle();
+  if ((b?.bad_phones as string[] | null)?.includes(f.phone)) patch.bad_phones = (b!.bad_phones as string[]).filter((x) => x !== f.phone);
   // Every submitted form is an applicant. We only bring leads; the team that calls decides who fits.
   // Anything worth checking (no CDL-A, under 1 yr, DUI...) is shown in red on the application and alert.
   const next = "applied" as const;

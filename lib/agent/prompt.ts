@@ -1,8 +1,9 @@
 import { company } from "@/content/facts";
 import { OFFER_FACTS } from "./knowledge";
+import { PHONE_FIX_STEPS } from "@/lib/crm/phone-numbers";
 import type { ChatMsg } from "@/lib/integrations/deepseek";
 
-const TEAM_PHONE = `${company.phone.vanity} (${company.phone.display})`;
+const TEAM_PHONE = `${company.phone.vanity} ${company.phone.display}`;
 export const STAGES_AGENT_MAY_SET = ["replied", "interested", "form_sent", "not_interested", "nurture"] as const;
 
 /**
@@ -91,7 +92,7 @@ RULES
 - STOP / unsubscribe: intent "stop", replies = [].
 
 OUTPUT: one JSON object only:
-{"intent":"interested|no_form|question|objection|not_interested|not_fit|wrong_person|stop|owner_operator|call_request|small_talk|ready|other",
+{"intent":"interested|no_form|question|objection|not_interested|not_fit|wrong_person|stop|owner_operator|call_request|number_ok|small_talk|ready|other",
  "replies":["text 1","optional text 2","optional text 3"],
  "subject":null,
  "stage":null or one of ${STAGES_AGENT_MAY_SET.join("|")},
@@ -106,7 +107,11 @@ OUTPUT: one JSON object only:
 
 export type Turn = { at: string; direction: "inbound" | "outbound"; channel: string; author: string; body: string };
 
+/** The driver's phone number doesn't work (waiting) or they just sent a new one (got). Numbers are ready to paste. */
+export type PhoneFixCtx = { state: "waiting" | "got"; tried: string | null; current: string | null; confirmedBefore: boolean };
+
 export type PromptCtx = {
+  phoneFix?: PhoneFixCtx;
   name: string; city?: string | null; state?: string | null; localTime?: string | null; stage: string; channel: "email" | "sms";
   smsConsent: boolean; formUrl: string; form: { sent: boolean; opened: boolean; step: number; completed: boolean };
   memory: { facts: Record<string, unknown>; summary?: string | null; next_step?: string | null };
@@ -147,15 +152,24 @@ Note from last time: ${p.memory.next_step ?? "(none)"}\nTeam available now: ${p.
     else msgs.push({ role, content: text });
   }
   const chaseN = p.followupAttempt ?? 1;
+  const fix = p.phoneFix;
+  const sign = p.channel === "email" ? ` Sign "Claudia" and "Global Runners Logistics".` : "";
+  const noNumber = fix ? `Our team tried to call this driver${fix.tried ? ` at ${fix.tried}` : ""} and it doesn't work, so nobody can reach them by phone.${fix.confirmedBefore ? " They told us before that it was right, but it still doesn't work, so ask for a different number (a second phone, or a family member's)." : ""}` : "";
   const task =
     p.trigger === "form_submitted"
       ? `[INSTRUCTION] They just filled out our "${p.formSubmitted?.form ?? "web"}" form (their answers are in What we know). Write the first ${p.channel === "sms" ? "text" : "email"}: thank them in a few words, use one detail from their answers so it's clearly about them, then the next step.${p.formSubmitted?.sendDriverForm && !p.form.completed ? " Next step is the driver application: send the FORM LINK, say it takes about 2 minutes and our team calls them once it's in." : " Next step: someone from our team reaches out soon."} Output the JSON.`
+      : p.trigger === "followup" && p.followupKind === "phone_fix"
+        ? `[INSTRUCTION] Email ${chaseN} of ${PHONE_FIX_STEPS.length}, one a day, in the same email thread. ${noNumber} The ONLY goal is a phone number that works. Forget the form, no FORM LINK. Angle for this one: ${PHONE_FIX_STEPS[Math.min(chaseN, PHONE_FIX_STEPS.length) - 1].angle} Write it the way a person types a quick email: 1 to 3 short lines, plain words, ask for the number once. Don't repeat wording from your earlier emails, don't mention how many times you wrote, no guilt.${sign} Output the JSON.`
+      : fix?.state === "waiting" && p.trigger !== "followup" && p.trigger !== "form_abandoned" && p.stage === "bad_number"
+        ? `[INSTRUCTION] Reply to their latest message on ${p.channel}, in simple English whatever language they used. ${noNumber} We still need a number that works. First answer what they said or asked, for real, using the facts (1 or 2 short sentences). Then ask for the best number to reach them, in one short line, using the word "number". Don't mention the form or send the FORM LINK unless they ask about it. If they're not interested any more or found another job: intent "not_interested", one friendly line, don't ask for a number. If they ask to be called: happy to, we just need a number that works. If they typed a number that's missing digits, say so and ask for all 10 (intent "question", not "number_ok"). They prefer email: that's fine, answer here, and say the team does the last part by phone. "Wrong number" here is about the phone, it does not mean wrong_person. If they say in words that the number we have is right or to try again: intent "number_ok", thank them and say the team will try it again.${sign} Output the JSON.`
+      : fix?.state === "got" && p.trigger !== "followup" && p.trigger !== "form_abandoned"
+        ? `[INSTRUCTION] Reply to their latest message on ${p.channel}. We have a number for them now: ${fix.current}. If they just gave or confirmed it, thank them, repeat the number so they can catch a typo, and say someone from our team will call them there soon. Don't ask for a number again and don't thank them twice for it. If they also asked something, answer it first from the facts. No FORM LINK unless they ask for it. 1 to 3 short lines.${sign} Output the JSON.`
       : p.trigger === "followup" && p.followupKind === "chase"
       ? `[INSTRUCTION] Form follow-up ${chaseN} of ${p.chaseTotal ?? 7} on ${p.channel}. They got the form link but haven't finished it${p.form.opened ? ` (they opened it and stopped at step ${p.form.step}, so it's only a couple more minutes)` : " (not opened yet)"}. Angle for this one: ${CHASE_ANGLES[Math.min(chaseN, CHASE_ANGLES.length) - 1]} Be direct and confident, a bit persistent like a recruiter who wants them, never fake urgency or made-up deadlines, never guilt. Don't reuse wording from earlier messages. Output the JSON.`
       : p.trigger === "followup" && (p.followupKind === "chase_extra")
         ? `[INSTRUCTION] Email version of the text you're sending them right now about finishing the form${p.form.opened ? ` (they stopped at step ${p.form.step})` : ""}. 2-4 short lines, short casual subject, the link, sign "Claudia" and "Global Runners Logistics". Output the JSON.`
       : p.trigger === "followup" && p.followupKind === "nurture"
-        ? `[INSTRUCTION] Monthly check-in email #${chaseN}. They never finished the form. One or two short lines: still driving, still open to a change? Include the link. Casual subject. Output the JSON.`
+        ? `[INSTRUCTION] Monthly check-in email #${chaseN}. They never finished the form. One or two short lines: still driving, still open to a change? Include the link.${fix?.state === "waiting" ? " We also never got a phone number that works for them, so ask for one in a few words." : ""} Casual subject. Output the JSON.`
       : p.trigger === "followup"
       ? `[INSTRUCTION] They've gone quiet since your last message. Write follow-up #${p.followupAttempt ?? 1} on ${p.channel}: one short, low-pressure text with a NEW angle (a different fact or a simple yes/no question). Don't guilt-trip, don't repeat earlier wording.${p.form.completed ? "" : " Include the form link only if you haven't sent it in your last 2 messages."}`
       : p.trigger === "form_abandoned"

@@ -9,13 +9,18 @@ import { stageTone, toneDot } from "@/lib/crm/stages";
 import { Avatar } from "./ui";
 import { EASE } from "./motion";
 
-type Card = { id: string; name: string; company: string | null; place: string; when: string; email: string | null; phone: string | null; tier: number | null; application?: string | null; docs?: { done: number; total: number } | null };
+type Card = { id: string; name: string; company: string | null; place: string; when: string; email: string | null; phone: string | null; phoneBad?: boolean; ask?: { sent: number; total: number; next: string | null } | null; tier: number | null; application?: string | null; docs?: { done: number; total: number } | null };
 type Col = { stage: string; label: string; count: number; items: Card[] };
 
 const MailIcon = () => <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>;
 const PhoneIcon = () => <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M6.5 4h3l1.5 4-2 1.2a10 10 0 0 0 5.8 5.8L16 13l4 1.5v3A2 2 0 0 1 18 19.5 15.5 15.5 0 0 1 4.5 6 2 2 0 0 1 6.5 4z" /></svg>;
 
 const FormIcon = () => <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5" /></svg>;
+
+const EMPTY: Record<string, string> = {
+  bad_number: "Number doesn't work? Drop the card here and the assistant emails them for the right one, every day for 7 days",
+  new_number: "Cards land here on their own when a driver sends a new number",
+};
 
 /** Kanban with native drag and drop; moves are optimistic and saved as stage changes. */
 export function Board({ columns }: { columns: Col[] }) {
@@ -99,11 +104,16 @@ export function Board({ columns }: { columns: Col[] }) {
                         Docs {c.docs.done}/{c.docs.total}
                       </p>
                     )}
+                    {c.ask && (
+                      <p className="mt-2 inline-flex items-center gap-1.5 rounded-[6px] bg-hover px-1.5 py-0.5 text-[0.68rem] font-medium text-muted" title="The assistant asks for the right number by email, once a day">
+                        <MailIcon /> Asked {c.ask.sent}/{c.ask.total}{c.ask.next && ` · next ${c.ask.next}`}
+                      </p>
+                    )}
                     {(c.email || c.phone || c.company) && (
                       <div className="mt-2.5 space-y-1 border-t border-line pt-2.5 text-[0.75rem] text-muted">
                         {c.company && <p className="truncate font-medium text-fg-2">{c.company}</p>}
                         {c.email && <p className="flex items-center gap-1.5 truncate"><MailIcon /><span className="truncate">{c.email}</span></p>}
-                        {c.phone && <p className="flex items-center gap-1.5"><PhoneIcon />{c.phone}</p>}
+                        {c.phone && <p className={clsx("flex items-center gap-1.5", col.stage === "new_number" && "font-medium text-emerald-700")}><PhoneIcon /><span className={clsx(c.phoneBad && "text-faint line-through")} title={c.phoneBad ? "This number doesn't work" : undefined}>{c.phone}</span></p>}
                       </div>
                     )}
                   </Link>
@@ -124,7 +134,7 @@ export function Board({ columns }: { columns: Col[] }) {
                 </motion.li>
               ))}
             
-            {col.items.length === 0 && <li className="rounded-[12px] border border-dashed border-line-strong px-2 py-8 text-center text-[0.75rem] text-faint">Drop a card here</li>}
+            {col.items.length === 0 && <li className="rounded-[12px] border border-dashed border-line-strong px-2 py-8 text-center text-[0.75rem] text-faint">{EMPTY[col.stage] ?? "Drop a card here"}</li>}
           </ul>
         </section>
       ))}

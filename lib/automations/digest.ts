@@ -16,12 +16,14 @@ export async function maybeSendDigest() {
 
   const since = new Date(now.getTime() - 86400_000).toISOString();
   const head = { count: "exact" as const, head: true };
-  const [replies, applied, forms, tasks, handoffs] = await Promise.all([
+  const [replies, applied, forms, tasks, handoffs, badNumbers, newNumbers] = await Promise.all([
     db.from("messages").select("*", head).eq("direction", "inbound").gte("created_at", since),
     db.from("activities").select("*", head).eq("type", "stage_changed").contains("data", { to: "applied" }).gte("created_at", since),
     db.from("activities").select("*", head).eq("type", "form_completed").gte("created_at", since),
     db.from("tasks").select("title, due_at, contact_id").is("done_at", null).order("due_at").limit(15),
     db.from("activities").select("*", head).eq("type", "handed_to_person").gte("created_at", since),
+    db.from("contacts").select("*", head).eq("stage", "bad_number"),
+    db.from("contacts").select("*", head).eq("stage", "new_number"),
   ]);
   const site = process.env.NEXT_PUBLIC_SITE_URL || company.url;
   const lines = [
@@ -30,6 +32,8 @@ export async function maybeSendDigest() {
     `- Forms completed: ${forms.count ?? 0}`,
     `- New applications: ${applied.count ?? 0}`,
     `- Handed to a person: ${handoffs.count ?? 0}`,
+    `- New numbers waiting for a call: ${newNumbers.count ?? 0}`,
+    `- Wrong numbers, asking by email: ${badNumbers.count ?? 0}`,
     ``,
     `Open tasks:`,
     ...((tasks.data ?? []).map((t) => `- ${t.title}${t.contact_id ? ` → ${site}/crm/contacts/${t.contact_id}` : ""}`)),

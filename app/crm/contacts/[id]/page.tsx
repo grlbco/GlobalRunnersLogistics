@@ -121,12 +121,13 @@ async function Profile({ params }: { params: Promise<{ id: string }> }) {
             ["Email", c.email],
             ["Phone", phoneDisplay(c.phone)],
             ["Cell", phoneDisplay(c.cell_phone)],
+            ["Doesn't work", ((c.bad_phones ?? []) as string[]).map((p) => phoneDisplay(p)).join(", ")],
             ["Location", [c.city, c.state].filter(Boolean).join(", ")],
             ["Local time", localTime(c.timezone)],
             ["USDOT", c.usdot],
             ["Tier", c.tier ? `${c.tier} · ${TIERS[c.tier]}` : null],
             ["Officer 2", c.officer_2],
-          ].map(([k, v]) => (
+          ].filter(([k, v]) => k !== "Doesn't work" || v).map(([k, v]) => (
             <div key={k as string}>
               <dt className="text-[0.72rem] text-faint">{k}</dt>
               <dd className="mt-0.5 break-words text-[0.875rem] text-fg">{v || <span className="text-ghost">—</span>}</dd>

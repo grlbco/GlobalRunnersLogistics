@@ -92,6 +92,7 @@ async function runStep(step: Step, c: C, run: { id: string; created_at: string }
       return "next";
     }
     case "move_stage":
+      if (step.stage === "bad_number") return "next"; // only a person decides a number is wrong
       if (c.stage !== step.stage) {
         await db.from("contacts").update({ stage: step.stage, stage_changed_at: new Date().toISOString() }).eq("id", c.id);
         await activity(c.id, "stage_changed", { from: c.stage, to: step.stage }, "workflow");

@@ -48,7 +48,7 @@ export type SendOutcome = { ok: true; messageId: string | null } | { ok: false; 
 async function sendOne(row: Row): Promise<SendOutcome> {
   const db = adminDb();
   if (!(await isSendingOn())) return { ok: false, reason: "Sending is switched off (Settings → All sending, or SENDING_ENABLED)", retry: true };
-  const { data: c } = await db.from("contacts").select("id, email, phone, cell_phone, timezone, do_not_contact, email_consent, sms_consent").eq("id", row.contact_id).single();
+  const { data: c } = await db.from("contacts").select("id, email, phone, cell_phone, bad_phones, timezone, do_not_contact, email_consent, sms_consent").eq("id", row.contact_id).single();
   if (!c) return { ok: false, reason: "Contact not found" };
   if (c.do_not_contact) return { ok: false, reason: "Contact is do-not-contact" };
   if (row.channel === "sms" && row.author !== "human" && !row.is_reply && inQuietHours(c.timezone)) return { ok: false, reason: "Follow-up waits for 8am in the driver's time zone", retry: true };
@@ -56,6 +56,7 @@ async function sendOne(row: Row): Promise<SendOutcome> {
   if (row.channel === "sms") {
     const to = c.cell_phone ?? c.phone;
     if (!to) return { ok: false, reason: "No phone number on this contact" };
+    if ((c.bad_phones ?? []).includes(to)) return { ok: false, reason: "This number is marked as not working (Wrong number). Email them instead." };
     if (!c.sms_consent) return { ok: false, reason: "No text consent yet (driver must text us first or tick the form box)" };
     if (await isSuppressed("sms", to)) return { ok: false, reason: "Number is on the opt-out list" };
     const r = await quo.sendText(to!, row.body);

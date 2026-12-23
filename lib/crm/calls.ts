@@ -33,6 +33,10 @@ export async function ingestQuoCall(c: quo.QuoCall): Promise<"new" | "updated" |
     if (c.direction !== "incoming") return "skipped";
     contact = await createInboundContact({ phone: other, source: "inbound_call" });
   }
+  if (c.direction === "incoming") {
+    const { reachedUsFrom } = await import("./phonefix");
+    contact = await reachedUsFrom(contact, other, "call", c.createdAt); // a "dead" number that calls us works
+  }
   const missed = isMissed(c);
   const body = bodyFor(c);
   const meta = { duration: c.duration, status: c.status, answered: !!c.answeredAt, missed, ai: c.aiHandled, voicemail: c.voicemail?.recordingUrl ?? null, summary_done: c.summary?.status === "completed" };

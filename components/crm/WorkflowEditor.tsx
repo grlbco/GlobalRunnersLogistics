@@ -163,7 +163,7 @@ function StepFields({ step, onChange, disabled }: { step: Step; onChange: (s: St
         </div>
       );
     case "move_stage":
-      return <select value={step.stage} onChange={(e) => set({ stage: e.target.value })} disabled={disabled} className={clsx(inputCls, "max-w-xs")}>{STAGES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</select>;
+      return <select value={step.stage} onChange={(e) => set({ stage: e.target.value })} disabled={disabled} className={clsx(inputCls, "max-w-xs")}>{STAGES.filter((s) => s.key !== "bad_number").map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</select>;
     case "add_tag":
     case "remove_tag":
       return <input value={step.tag} onChange={(e) => set({ tag: e.target.value.toLowerCase().replace(/\s+/g, "-") })} placeholder="tag" disabled={disabled} className={clsx(inputCls, "max-w-xs")} />;

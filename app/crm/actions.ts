@@ -13,13 +13,22 @@ export async function setStage(formData: FormData) {
   if (!parsed.success) return;
   const { data: before } = await supabase.from("contacts").select("stage").eq("id", parsed.data.id).single();
   if (!before || before.stage === parsed.data.stage) return;
-  await supabase.from("contacts").update({ stage: parsed.data.stage, stage_changed_at: new Date().toISOString() }).eq("id", parsed.data.id);
+  const { error: moveError } = await supabase.from("contacts").update({ stage: parsed.data.stage, stage_changed_at: new Date().toISOString() }).eq("id", parsed.data.id);
+  if (moveError) throw new Error(`Couldn't move the card: ${moveError.message}`);
   await supabase.from("activities").insert({
     contact_id: parsed.data.id,
     type: "stage_changed",
     data: { from: before.stage, to: parsed.data.stage },
     actor: `user:${staff.id}`,
   });
+  // "Wrong number" is the recruiter's call: dropping the card here starts the daily emails, taking it out stops them.
+  if (parsed.data.stage === "bad_number") {
+    const { startPhoneFix } = await import("@/lib/crm/phonefix");
+    await startPhoneFix(parsed.data.id, `user:${staff.id}`);
+  } else if (before.stage === "bad_number") {
+    const { leavePhoneFix } = await import("@/lib/crm/phonefix");
+    await leavePhoneFix(parsed.data.id, parsed.data.stage);
+  }
   if (parsed.data.stage === "to_call") {
     // The team calls this driver: stop the form chase and put a call task on the list.
     const { adminDb } = await import("@/lib/crm/admin");
@@ -117,7 +126,15 @@ export async function updateContact(formData: FormData) {
     state: state && state.length === 2 ? state : null,
     timezone: stateTimezone(state),
   };
-  await supabase.from("contacts").update(patch).eq("id", f.id);
+  const { data: was } = await supabase.from("contacts").select("stage, phone, cell_phone, bad_phones").eq("id", f.id).single();
+  // The team found the right number themselves: same as the driver sending it.
+  const fixed = patch.cell_phone && was?.stage === "bad_number" && patch.cell_phone !== (was.cell_phone ?? was.phone) && !(was.bad_phones ?? []).includes(patch.cell_phone) ? patch.cell_phone : null;
+  await supabase.from("contacts").update(fixed ? { ...patch, cell_phone: was!.cell_phone } : patch).eq("id", f.id);
+  if (fixed) {
+    const { receiveNumber } = await import("@/lib/crm/phonefix");
+    await receiveNumber(f.id, { phone: fixed, same: false, others: [] }, { via: "profile", actor: `user:${staff.id}` });
+    revalidatePath("/crm/pipeline");
+  }
   await supabase.from("activities").insert({ contact_id: f.id, type: "details_edited", actor: `user:${staff.id}` });
   revalidatePath(`/crm/contacts/${f.id}`);
 }
