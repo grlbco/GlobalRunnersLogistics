@@ -1,4 +1,5 @@
 import "server-only";
+import { textWithLinks } from "@/lib/email-html";
 import { adminDb } from "./admin";
 import { isSuppressed, recordMessage } from "./ingest";
 import * as quo from "@/lib/integrations/quo";
@@ -54,6 +55,7 @@ async function sendOne(row: Row): Promise<SendOutcome> {
   if (row.channel === "sms" && row.author !== "human" && !row.is_reply && inQuietHours(c.timezone)) return { ok: false, reason: "Follow-up waits for 8am in the driver's time zone", retry: true };
 
   if (row.channel === "sms") {
+    row = { ...row, body: textWithLinks(row.body) };
     const to = c.cell_phone ?? c.phone;
     if (!to) return { ok: false, reason: "No phone number on this contact" };
     if ((c.bad_phones ?? []).includes(to)) return { ok: false, reason: "This number is marked as not working (Wrong number). Email them instead." };
@@ -112,7 +114,7 @@ const HICCUP = /timeout|timed out|aborted|fetch failed|network|ECONN|ENOTFOUND|s
 
 /** After a timeout the message may have gone out anyway; the sync then put it on the timeline. */
 async function wentOutAnyway(row: Row) {
-  const longest = row.body.split("\n").sort((a, b) => b.length - a.length)[0].trim().slice(0, 60).replace(/[%_\\]/g, "");
+  const longest = (row.channel === "sms" ? textWithLinks(row.body) : row.body).split("\n").sort((a, b) => b.length - a.length)[0].trim().slice(0, 60).replace(/[%_\\]/g, "");
   const { data } = await adminDb().from("messages").select("id").eq("contact_id", row.contact_id).eq("channel", row.channel).eq("direction", "outbound").gte("created_at", row.created_at).ilike("body", `%${longest}%`).limit(1);
   return !!data?.length;
 }

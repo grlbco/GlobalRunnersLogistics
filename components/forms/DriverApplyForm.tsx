@@ -23,6 +23,7 @@ const t = {
     confirmQ: "Is this the best number to reach you?",
     yesMine: "Yes, that's my number",
     different: "Use a different number",
+    skip: "Skip the form, just call me",
     notYou: (n: string) => `Not ${n}?`,
     change: "Change",
     first: "First name",
@@ -78,6 +79,7 @@ const t = {
     confirmQ: "¿Este es el mejor número para contactarte?",
     yesMine: "Sí, es mi número",
     different: "Usar otro número",
+    skip: "Sin formulario, llámenme",
     notYou: (n: string) => `¿No eres ${n}?`,
     change: "Cambiar",
     first: "Nombre",
@@ -439,6 +441,12 @@ export function DriverApplyForm({
           </button>
         )}
       </div>
+      {/* Some drivers never finish a form: one tap puts them on the team's call list instead. */}
+      {compact && token && prefill?.phone && (
+        <div className="shrink-0 pt-3">
+          <CallMeNow token={token} name={[data.first_name, data.last_name].filter(Boolean).join(" ")} source="form" compact quiet={step > 0} label={L.skip} locale={locale === "es" ? "es" : "en"} />
+        </div>
+      )}
     </div>
   );
 }

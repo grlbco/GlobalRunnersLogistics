@@ -12,8 +12,8 @@ vi.mock("@/lib/integrations/resend", () => ({ resendConfigured: () => true, send
 vi.mock("@/lib/integrations/deepseek", async (orig) => ({ ...(await orig<typeof import("@/lib/integrations/deepseek")>()), chatJson, chatText: chatJson }));
 vi.mock("@/lib/integrations/instantly", async (orig) => ({ ...(await orig<typeof import("@/lib/integrations/instantly")>()), replyToEmail: reply, setInterest: async () => ({}) }));
 
-import { countTouches, looksLikeYes, ownReply, processAgentQueue, HUMAN_WORDS } from "@/lib/agent/engine";
-import { emailHtml } from "@/lib/email-html";
+import { asksCall, countTouches, looksLikeYes, ownReply, processAgentQueue, HUMAN_WORDS } from "@/lib/agent/engine";
+import { emailHtml, textWithLinks } from "@/lib/email-html";
 import { watchdog } from "@/lib/agent/watchdog";
 import { looksAutomatic } from "@/lib/crm/auto-reply";
 import { cardMoved } from "@/lib/crm/card-moves";
@@ -279,6 +279,33 @@ describe("the form link in emails", () => {
     expect(emailHtml("Here it is: globalrunnerslogistics.com/a/PezbZ5.\n\nClaudia\nGRL")).toBe('Here it is: <a href="https://globalrunnerslogistics.com/a/PezbZ5">globalrunnerslogistics.com/a/PezbZ5</a>.<br/><br/>Claudia<br/>GRL');
     expect(emailHtml("https://globalrunnerslogistics.com/a/PezbZ5")).toBe('<a href="https://globalrunnerslogistics.com/a/PezbZ5">globalrunnerslogistics.com/a/PezbZ5</a>');
     expect(emailHtml("write info@globalrunnerslogistics.com <b>")).toBe("write info@globalrunnerslogistics.com &lt;b>");
+  });
+});
+
+describe("drivers who won't fill out a form", () => {
+  it("links in texts are https, once", () => {
+    expect(textWithLinks("here: globalrunnerslogistics.com/a/PezbZ5 Reply STOP")).toBe("here: https://globalrunnerslogistics.com/a/PezbZ5 Reply STOP");
+    expect(textWithLinks("https://globalrunnerslogistics.com/a/PezbZ5")).toBe("https://globalrunnerslogistics.com/a/PezbZ5");
+  });
+  it("follow-ups from the second one offer a call instead, above the signature", async () => {
+    setup({}, { followups: [followup({})] });
+    await processAgentQueue();
+    expect(String(t.outbox[0].body)).toContain("reply CALL");
+    setup({}, { followups: [followup({ attempt: 3, channel: "email" })] });
+    model({ intent: "interested", replies: [`Hi Dan,\n\nThe form: ${URL}\n\nClaudia\nGlobal Runners Logistics`] });
+    await processAgentQueue();
+    expect(String(t.outbox[0].body)).toMatch(/reply CALL[\s\S]*\n\nClaudia\nGlobal/);
+  });
+  it("replying CALL always puts them on the call list and ends the form follow-ups", async () => {
+    for (const s of ["CALL", "call me", "Yes, call me please", "Just call me."]) expect(asksCall(s), s).toBe(true);
+    for (const s of ["don't call me", "I'll call you", "call my wife", "who do I call"]) expect(asksCall(s), s).toBe(false);
+    model({ intent: "question", replies: ["ok, one of our team members will call you soon, or call us at 844-GLORUN1 ((844) 456-7861)"] });
+    await mail("CALL");
+    vi.setSystemTime(new Date(NOW.getTime() + 60_000));
+    await processAgentQueue();
+    expect(card().stage).toBe("to_call");
+    expect(pending()).toHaveLength(0);
+    expect(t.tasks.some((x) => String(x.title).includes("CALL NOW"))).toBe(true);
   });
 });
 

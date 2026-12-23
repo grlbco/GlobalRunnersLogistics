@@ -14,7 +14,7 @@ const T = {
   es: { soon: "Te llamamos en unos minutos.", morning: "Te llamamos mañana temprano.", from: "Te llamamos desde el", save: "Guárdalo para contestar.", callNow: "O llámanos ahora", rather: "¿Prefieres hablar con alguien?", tap: "Toca abajo y nuestro equipo recibe un aviso para llamarte ya.", cell: "Tu número de celular", btn: "Llámame ahora", sending: "Enviando…" },
 };
 
-export function CallMeNow({ token, phone: knownPhone, name, source, compact = false, locale = "en" }: { token?: string | null; phone?: string | null; name?: string | null; source: "form" | "application" | "call_page" | "form_success"; compact?: boolean; locale?: "en" | "es" }) {
+export function CallMeNow({ token, phone: knownPhone, name, source, compact = false, label, quiet = false, locale = "en" }: { label?: string; /** small text link instead of a button */ quiet?: boolean; token?: string | null; phone?: string | null; name?: string | null; source: "form" | "application" | "call_page" | "form_success"; compact?: boolean; locale?: "en" | "es" }) {
   const t = T[locale];
   const [phone, setPhone] = useState(knownPhone ?? "");
   const [ask, setAsk] = useState(false);
@@ -46,9 +46,9 @@ export function CallMeNow({ token, phone: knownPhone, name, source, compact = fa
       {ask && !known && (
         <input value={phone} onChange={(e) => setPhone(e.target.value)} type="tel" inputMode="tel" autoComplete="tel" placeholder={t.cell} className="mt-4 h-14 w-full rounded-[4px] border border-white/15 bg-white/[0.03] px-4 text-base text-white placeholder:text-white/35 focus:border-white/50 focus:outline-none" />
       )}
-      <button onClick={go} disabled={busy} className={clsx("flex h-14 w-full items-center justify-center gap-2 rounded-[4px] border border-white/25 text-base font-medium text-white transition-colors hover:border-white disabled:opacity-60", !compact && "mt-4")}>
+      <button type="button" onClick={go} disabled={busy} className={clsx("flex w-full items-center justify-center gap-2 transition-colors disabled:opacity-60", quiet ? "h-11 text-sm text-white/70 underline underline-offset-4 hover:text-white" : "h-14 rounded-[4px] border border-white/25 text-base font-medium text-white hover:border-white", !compact && "mt-4")}>
         <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2" /></svg>
-        {busy ? t.sending : t.btn}
+        {busy ? t.sending : label ?? t.btn}
       </button>
       {res?.error && <p className="mt-2 text-sm text-red-300">{res.error}</p>}
     </div>

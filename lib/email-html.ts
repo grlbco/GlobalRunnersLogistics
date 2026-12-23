@@ -11,3 +11,6 @@ export function emailHtml(text: string) {
     .map((para) => para.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(OUR_LINK, '<a href="https://$1">$1</a>').replace(/\n/g, "<br/>"))
     .join("<br/><br/>");
 }
+
+/** A text can't hide a link behind words, but with https:// every phone shows it as a blue link you can tap. */
+export const textWithLinks = (text: string) => text.replace(OUR_LINK, (m, link: string) => (link.includes("/") ? `https://${link}` : m));

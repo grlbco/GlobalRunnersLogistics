@@ -114,6 +114,17 @@ export function looksLikeYes(body: string | null | undefined) {
     || /\b(i'?m|i am|very|definitely|yes,? i'?m) interested\b/.test(t) || /\bhow (do|can) i (apply|sign up|get started)\b/.test(t);
 }
 
+/** "CALL", "call me", "just call me please": the way out our follow-ups offer to drivers who won't do the form. */
+export const asksCall = (body: string | null | undefined) => /^\W*(yes\W+|ok(ay)?\W+|please\W+|just\W+|can you\W+)*call(\s+me)?(\s+(please|pls|now|back|today))*\W*$/i.test(ownReply(body ?? "").split("\n")[0]);
+/** The same offer, for a follow-up where the assistant forgot it. */
+export function withCallOffer(text: string) {
+  if (/\breply\W+call\b/i.test(text)) return text;
+  const lines = text.split("\n");
+  const sig = lines.findIndex((l, i) => i > 0 && /^\s*claudia\b/i.test(l));
+  const offer = "Rather skip the form? Just reply CALL and our team will call you.";
+  return sig < 0 ? `${text}\n${offer}` : [...lines.slice(0, sig), offer, "", ...lines.slice(sig)].join("\n");
+}
+
 /** Last link-bearing message check: was the form link in one of our last 2 messages? */
 const linkRecentlySent = (turns: Turn[], url: string) => turns.filter((t) => t.direction === "outbound").slice(-2).some((t) => t.body.includes(url));
 const NURTURE_GAP_H = 30 * 24;
@@ -379,6 +390,8 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
         else if (saysNo(lastInboundTurn?.body)) parsed.intent = "not_interested";
         else if (plainYes(lastInboundTurn?.body) || plainYes(ownReply(lastInboundTurn?.body ?? "").split("\n")[0]) || (ownReply(lastInboundTurn?.body ?? "").includes("?") && !asksSource(lastInboundTurn?.body))) parsed.intent = "interested";
       }
+      // Our follow-ups say "just reply CALL": that one word must always work.
+      if (input.trigger !== "followup" && !numberStage && c.stage !== "to_call" && asksCall(ownLast)) parsed.intent = "call_request";
       // "The number is right" has to be in their words, not just in the model's label.
       if (parsed.intent === "number_ok" && !saysNumberIsRight(ownLast)) parsed.intent = "question";
       const parts = partsOf(parsed);
@@ -514,6 +527,9 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       decision.replies[decision.replies.length - 1] = withFormLink(decision.replies[decision.replies.length - 1], link.url, channel);
       problems = [...problems, "form link added by code"];
     }
+    const offerCall = input.trigger === "followup" && (input.followupKind === "nurture" || (input.followupKind === "chase" && (input.followupAttempt ?? 1) >= 2));
+    if (offerCall && !callPath && !numberStage && !link.form.completed && decision.replies.length && (c.cell_phone || c.phone))
+      decision.replies[decision.replies.length - 1] = withCallOffer(decision.replies[decision.replies.length - 1]);
     if (lead && !callPath && !link.form.completed && alsoText && !decision.sms_replies.some((t) => t.includes(link.url))) {
       const first = (c.first_name ?? "").trim().split(/\s+/)[0];
       decision.sms_replies = [`hi${first ? ` ${first}` : ""}, it's Claudia from Global Runners about the CDL-A job you replied to`, `here's the short form, takes about 2 min: ${link.url}`];
