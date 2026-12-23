@@ -83,13 +83,6 @@ function progressOf(c: Pick<C, "id" | "phone_fix_started_at">, asks: Ask[]) {
   };
 }
 
-/** Daytime Mon-Sat in the driver's zone: the first email goes out while the recruiter's call is still fresh. */
-export function daytimeNow(tz: string | null, at = new Date()) {
-  const p = new Intl.DateTimeFormat("en-US", { timeZone: tz ?? "America/Chicago", hour: "numeric", hour12: false, weekday: "short" }).formatToParts(at);
-  const h = Number(p.find((x) => x.type === "hour")?.value) % 24;
-  return p.find((x) => x.type === "weekday")?.value !== "Sun" && h >= 8 && h < 20;
-}
-
 /** Plans the next daily email. Returns false when all 7 went out. */
 export async function planPhoneFix(contactId: string, opts: { first?: boolean } = {}): Promise<boolean> {
   const db = adminDb();
@@ -99,8 +92,9 @@ export async function planPhoneFix(contactId: string, opts: { first?: boolean } 
   if (sent >= PHONE_FIX_DAYS) return false;
   const { inGoodWindow } = await import("@/lib/agent/engine");
   const now = Date.now();
+  // First email: the moment the recruiter moves the card, any hour, any time zone (owner's decision 2026-12-23). The next ones go in the daytime.
   const due = opts.first
-    ? daytimeNow(c.timezone) ? new Date(now + 5 * 60_000) : inGoodWindow(new Date(now), c.timezone) // 5 minutes to undo a wrong drag
+    ? new Date(now)
     : inGoodWindow(new Date(now + 23 * HOUR), c.timezone);
   await db.from("followups").update({ status: "cancelled" }).eq("contact_id", c.id).eq("status", "pending");
   const { error } = await db.from("followups").insert({ contact_id: c.id, due_at: due.toISOString(), attempt: sent + 1, kind: "phone_fix", channel: "email", reason: `Ask for the right number, ${sent + 1} of ${PHONE_FIX_DAYS}` });

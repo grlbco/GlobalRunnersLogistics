@@ -479,7 +479,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       const replying = input.trigger === "text_received" || input.trigger === "email_received" || input.trigger === "form_submitted";
       // Human cadence (GoHighLevel uses ~60-90s for SMS): live chat 30-75s, reply after a silence 60-150s, plus "typing" time.
       // First answer to a fresh reply lands about a minute after the driver wrote (40s debounce + 20-45s here).
-      const base = manual ? 5 : replying ? (live ? 30 + Math.random() * 45 : 20 + Math.random() * 25) : settings.delay_min_s + Math.random() * Math.max(0, settings.delay_max_s - settings.delay_min_s);
+      const base = manual ? 5 : phoneFix && input.followupAttempt === 1 ? 0 : replying ? (live ? 30 + Math.random() * 45 : 20 + Math.random() * 25) : settings.delay_min_s + Math.random() * Math.max(0, settings.delay_max_s - settings.delay_min_s);
       let at = Date.now() + 1000 * base;
       if (input.followupKind !== "chase_extra")
         await db.from("outbox").update({ status: "cancelled", error: "replaced by a newer reply" }).eq("contact_id", c.id).eq("author", "agent").in("status", ["draft", "pending"]);

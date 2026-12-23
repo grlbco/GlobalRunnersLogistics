@@ -74,13 +74,28 @@ describe("the 7 emails", () => {
 });
 
 describe("the flow", () => {
-  it("dragging the card starts it: chase stops, first email in 5 minutes, number marked dead", async () => {
+  it("dragging the card starts it: chase stops, first email right away, number marked dead", async () => {
     t.followups.push({ id: "old", contact_id: "c1", kind: "chase", status: "pending", due_at: "2026-12-29T00:00:00Z", created_at: "2026-12-27T00:00:00Z" });
     await drag();
     expect(t.followups.find((f) => f.id === "old")!.status).toBe("cancelled");
     expect(lead()).toMatchObject({ agent_mode: "auto", bad_phones: [OLD] });
     expect(kinds("pending")).toHaveLength(1);
-    expect(kinds("pending")[0]).toMatchObject({ attempt: 1, channel: "email", due_at: "2026-12-28T17:05:00.000Z" });
+    expect(kinds("pending")[0]).toMatchObject({ attempt: 1, channel: "email", due_at: "2026-12-28T17:00:00.000Z" });
+  });
+
+  it("the first email is ready to send at once, even on a Sunday at 3am, and the next one waits for daytime", async () => {
+    vi.setSystemTime(new Date("2026-12-27T11:00:00Z")); // Sunday 3am in Las Vegas
+    model({ intent: "other", replies: ["What's the best number to reach you?\n\nClaudia"] });
+    await drag();
+    await processAgentQueue();
+    const mails = t.outbox.filter((o) => o.author === "agent");
+    expect(mails).toHaveLength(1);
+    expect(new Date(String(mails[0].send_after)).getTime()).toBeLessThanOrEqual(Date.now());
+    const next = kinds("pending")[0];
+    expect(next.attempt).toBe(2);
+    const hour = Number(new Date(String(next.due_at)).toLocaleString("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", hour12: false }));
+    expect(hour).toBeGreaterThanOrEqual(8);
+    expect(hour).toBeLessThan(20);
   });
 
   it("runs 7 days with no answer even if the form is done, one email a day, then Nurture and one alert", async () => {
