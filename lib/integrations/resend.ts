@@ -1,4 +1,5 @@
 import "server-only";
+import { emailHtml } from "@/lib/email-html";
 import { callJson } from "./http";
 
 /**
@@ -16,7 +17,7 @@ export async function sendDirectEmail(p: { to: string; subject: string; text: st
   const r = await callJson<{ id?: string }>("resend", "https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: [p.to], subject: p.subject, text: p.text + footer, ...(replyTo ? { reply_to: replyTo } : {}) }),
+    body: JSON.stringify({ from, to: [p.to], subject: p.subject, text: p.text + footer, html: emailHtml(p.text + footer), ...(replyTo ? { reply_to: replyTo } : {}) }),
     retries: 0,
   });
   return { id: r.id };

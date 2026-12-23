@@ -29,11 +29,13 @@ export async function setStage(formData: FormData) {
     const { leavePhoneFix } = await import("@/lib/crm/phonefix");
     await leavePhoneFix(parsed.data.id, parsed.data.stage);
   }
+  // Out of the form stages: the form follow-ups stop (in Nurture the monthly email takes over).
+  const { cardMoved } = await import("@/lib/crm/card-moves");
+  await cardMoved(parsed.data.id, parsed.data.stage);
   if (parsed.data.stage === "to_call") {
-    // The team calls this driver: stop the form chase and put a call task on the list.
+    // The team calls this driver: put a call task on the list.
     const { adminDb } = await import("@/lib/crm/admin");
     const db = adminDb();
-    await db.from("followups").update({ status: "cancelled" }).eq("contact_id", parsed.data.id).eq("status", "pending");
     const { data: open } = await db.from("tasks").select("id").eq("contact_id", parsed.data.id).is("done_at", null).ilike("title", "📞%").limit(1);
     if (!open?.length) {
       const { data: c } = await db.from("contacts").select("first_name, last_name").eq("id", parsed.data.id).single();

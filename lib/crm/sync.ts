@@ -9,6 +9,7 @@ import * as instantly from "@/lib/integrations/instantly";
 import { ownReply } from "@/lib/agent/engine";
 import { awaitingNumber, dropPhoneLinks, numberGiven, phoneIsBad } from "./phone-numbers";
 import { reachedUsFrom, takeNumber } from "./phonefix";
+import { looksAutomatic, newAddressIn } from "./auto-reply";
 
 /**
  * Pull-based sync (works locally with no public URL) + the handlers webhooks call.
@@ -104,20 +105,23 @@ export async function ingestInstantlyEmail(e: instantly.InstantlyEmail): Promise
     const { data: dup } = await adminDb().from("messages").select("id").eq("contact_id", contact.id).eq("channel", "email").eq("direction", "outbound").gte("created_at", new Date(Date.now() - 30 * 60_000).toISOString()).ilike("body", `${body.slice(0, 60).replace(/[%_]/g, "")}%`).limit(1);
     if (dup?.length) return null;
   }
+  const auto = inbound && (!!e.is_auto_reply || looksAutomatic(ownWords(body)) || (await sameAgain(contact.id, body)));
   const id = await recordMessage({
     contactId: contact.id, channel: "email", direction: inbound ? "inbound" : "outbound",
     author: inbound ? "lead" : e.ue_type === 1 ? "campaign" : "human",
     subject: e.subject ?? null, body, externalId: e.id, threadId: e.thread_id ?? null,
     at: e.timestamp_email ?? e.timestamp_created, status: inbound ? "received" : "sent",
-    meta: { eaccount: e.eaccount ?? null, campaign_id: e.campaign_id ?? null, auto_reply: !!e.is_auto_reply },
+    meta: { eaccount: e.eaccount ?? null, campaign_id: e.campaign_id ?? null, auto_reply: auto },
   });
   if (!id) return null;
   if (!inbound) {
     if (e.ue_type === 1) await moveStage(contact, "contacted", "instantly");
     return id;
   }
-  if (e.is_auto_reply) {
+  if (auto && !isOptOut(ownWords(body))) {
     await activity(contact.id, "auto_reply", { subject: e.subject ?? null }, "instantly");
+    const other = newAddressIn(ownWords(body), contact.email);
+    if (other) await adminDb().from("tasks").insert({ contact_id: contact.id, title: `Auto-reply gives another email address, check it: ${other}`.slice(0, 300), due_at: new Date().toISOString(), created_by: "workflow" });
     return id;
   }
   if (isOptOut(ownWords(body))) {
@@ -148,6 +152,14 @@ export async function ingestInstantlyEmail(e: instantly.InstantlyEmail): Promise
   return id;
 }
 
+/** The third time the very same long text comes in, it's a machine answering a machine. */
+async function sameAgain(contactId: string, body: string) {
+  const own = ownWords(body);
+  if (own.length < 40) return false;
+  const { data } = await adminDb().from("messages").select("body").eq("contact_id", contactId).eq("channel", "email").eq("direction", "inbound").order("created_at", { ascending: false }).limit(10);
+  return (data ?? []).filter((m) => ownWords(m.body ?? "") === own).length >= 2;
+}
+
 /** Walks Instantly's newest-first email list until it reaches `since`. */
 export async function syncInstantly(since: string, search?: string): Promise<{ scanned: number; newMessages: number }> {
   let scanned = 0;
@@ -171,7 +183,13 @@ export async function syncInstantly(since: string, search?: string): Promise<{ s
 /** Lead-status webhooks (opens, clicks, interest, bounces, unsubscribes). Replies are pulled by syncInstantly. */
 export async function handleInstantlyStatus(event: { event_type: string; lead_email?: string; [k: string]: unknown }) {
   const email = event.lead_email?.toLowerCase();
-  const contact = email ? await contactByEmail(email) : null;
+  let contact = email ? await contactByEmail(email) : null;
+  // Interested in Instantly but not in the CRM yet: they belong here, the follow-ups run from the CRM.
+  if (!contact && email && event.event_type === "lead_interested") {
+    contact = await createInboundContact({ email, source: "instantly_interested" });
+    const { enrichFromInstantly } = await import("./leadsync"); // name, phone, state from the campaign lead
+    await enrichFromInstantly(contact.id, email).catch((e) => console.error("enrich interested lead", e));
+  }
   await logEvent("instantly", event.event_type, event, contact?.id);
   if (!contact) return;
   switch (event.event_type) {
@@ -184,9 +202,13 @@ export async function handleInstantlyStatus(event: { event_type: string; lead_em
       await activity(contact.id, event.event_type === "email_opened" ? "email_opened" : "link_clicked", { campaign: event.campaign_name ?? null }, "instantly");
       await emit(event.event_type === "email_opened" ? "email_opened" : "link_clicked", contact.id, {});
       break;
-    case "lead_interested":
-      await moveStage(contact, "interested", "instantly");
+    case "lead_interested": {
+      // Instantly also labels out-of-office notes and closed mailboxes "interested".
+      const { data: said } = await adminDb().from("messages").select("body").eq("contact_id", contact.id).eq("direction", "inbound").order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (said?.body && looksAutomatic(ownWords(said.body))) await activity(contact.id, "instantly_label", { label: "interested", ignored: "auto-reply" }, "instantly");
+      else await moveStage(contact, "interested", "instantly");
       break;
+    }
     case "lead_not_interested":
       // Instantly's AI guesses from the whole thread and gets short replies wrong ("yes" next to a quoted
       // "Not interested? Reply stop"). Our assistant reads the reply itself and sets the stage; just note it.

@@ -12,7 +12,7 @@ import { isSendingOn } from "./sending";
 /** @deprecated use isSendingOn() (env + CRM switch). */
 export const sendingEnabled = () => process.env.SENDING_ENABLED === "true";
 
-type Row = { id: string; contact_id: string; channel: "email" | "sms"; author: "agent" | "human" | "workflow"; author_id: string | null; subject: string | null; body: string; attempts: number; is_reply: boolean };
+type Row = { id: string; contact_id: string; channel: "email" | "sms"; author: "agent" | "human" | "workflow"; author_id: string | null; subject: string | null; body: string; attempts: number; is_reply: boolean; created_at: string };
 
 /**
  * Quiet hours apply only to texts WE start (follow-ups, automations): 8am–9pm driver time.
@@ -108,11 +108,24 @@ export async function pauseAssistantForHuman(contactId: string, hours = 2) {
   await db.from("outbox").update({ status: "cancelled", error: "a person replied" }).eq("contact_id", contactId).eq("author", "agent").in("status", ["draft", "pending"]);
 }
 
+const HICCUP = /timeout|timed out|aborted|fetch failed|network|ECONN|ENOTFOUND|socket|^\w+ (429|5\d\d)\b/i;
+
+/** After a timeout the message may have gone out anyway; the sync then put it on the timeline. */
+async function wentOutAnyway(row: Row) {
+  const longest = row.body.split("\n").sort((a, b) => b.length - a.length)[0].trim().slice(0, 60).replace(/[%_\\]/g, "");
+  const { data } = await adminDb().from("messages").select("id").eq("contact_id", row.contact_id).eq("channel", row.channel).eq("direction", "outbound").gte("created_at", row.created_at).ilike("body", `%${longest}%`).limit(1);
+  return !!data?.length;
+}
+
 export async function processRow(id: string): Promise<SendOutcome> {
   const db = adminDb();
-  const { data: row } = await db.from("outbox").update({ status: "sending" }).eq("id", id).eq("status", "pending").select("id, contact_id, channel, author, author_id, subject, body, attempts, is_reply").maybeSingle();
+  const { data: row } = await db.from("outbox").update({ status: "sending" }).eq("id", id).eq("status", "pending").select("id, contact_id, channel, author, author_id, subject, body, attempts, is_reply, created_at").maybeSingle();
   if (!row) return { ok: false, reason: "Already sent or cancelled" };
   try {
+    if (row.attempts > 0 && (await wentOutAnyway(row as Row))) {
+      await db.from("outbox").update({ status: "sent", error: null }).eq("id", id);
+      return { ok: true, messageId: null };
+    }
     const out = await sendOne(row as Row);
     if (out.ok) {
       await db.from("outbox").update({ status: "sent", message_id: out.messageId, attempts: row.attempts + 1 }).eq("id", id);
@@ -123,6 +136,11 @@ export async function processRow(id: string): Promise<SendOutcome> {
     return out.ok ? out : { ...out, reason: friendlySendError(out.reason) };
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
+    // A hiccup at Instantly or Quo: try again in 10 minutes, up to 4 times. (A person sees the error and decides themselves.)
+    if (row.author !== "human" && row.attempts < 3 && HICCUP.test(reason)) {
+      await db.from("outbox").update({ status: "pending", send_after: new Date(Date.now() + 10 * 60_000).toISOString(), error: reason.slice(0, 500), attempts: row.attempts + 1 }).eq("id", id);
+      return { ok: false, reason: friendlySendError(reason), retry: true };
+    }
     await db.from("outbox").update({ status: "failed", error: reason.slice(0, 500), attempts: row.attempts + 1 }).eq("id", id);
     return { ok: false, reason: friendlySendError(reason) };
   }

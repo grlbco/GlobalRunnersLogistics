@@ -23,7 +23,7 @@ async function run(req: Request) {
   const leadImport = await import("@/lib/crm/leadsync").then((m) => m.importCampaignChunk(15000)).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
   const nudges = await queueAbandonedNudges();
   const workflows = await processWorkflows();
-  const agent = await processAgentQueue();
+  const agent = await processAgentQueue(10, started + 30_000); // the rest waits for the next minute: a tick that's cut off loses work
   const sent = await processDue();
   const digest = await maybeSendDigest().catch(() => false);
   const campaigns = await syncCampaignStats().catch(() => 0);

@@ -45,6 +45,10 @@ export async function createInboundContact(p: { email?: string; phone?: string; 
 }
 
 export async function moveStage(contact: Contact, next: Stage, actor = "system", extra: Record<string, unknown> = {}, force = false) {
+  // The caller may have loaded the card seconds ago (the assistant takes a while to write). Go by what it is NOW,
+  // so a form submitted or a card dragged in the meantime is never undone.
+  const { data: live } = await adminDb().from("contacts").select("stage").eq("id", contact.id).maybeSingle();
+  if (live?.stage) contact = { ...contact, stage: live.stage as Stage };
   const to = force && !TERMINAL.has(contact.stage) && contact.stage !== "applied" ? next : advance(contact.stage, next);
   const patch: Record<string, unknown> = { ...extra };
   if (to !== contact.stage) Object.assign(patch, { stage: to, stage_changed_at: new Date().toISOString() });
@@ -125,11 +129,16 @@ export async function recordMessage(m: NewMessage): Promise<string | null> {
 }
 
 /** STOP-style keywords + plain-language requests. Checked in code before any assistant reply. */
-const OPT_OUT = /^\s*(stop|stopall|unsubscribe|cancel|end|quit|revoke|opt[\s-]?out)\s*[.!]*\s*$/i;
-const OPT_OUT_PHRASES = /\b(don'?t (text|email|contact|message) me|stop (texting|emailing|messaging|contacting)|remove me|take me off|unsubscribe me|leave me alone|do not contact)\b/i;
+const OPT_OUT = /^\s*(stop[\s,.!]+(please|pls|now|it)|stop|stopall|unsubscribe|cancel|end|quit|revoke|opt[\s-]?out)\s*[.!]*\s*$/i;
+const OPT_OUT_PHRASES = /\b(don'?t (text|email|contact|message) me|stop (texting|emailing|messaging|contacting)|remove me|take me off|unsubscribe me|leave me alone|do not contact|remove (this|my|the|our) (e-?mail|number|address|name)|remove (us )?from your|take (my|this) (e-?mail|number|name)( address)? off|unsub?scri(be|ption)|unsuscribe)\b/i;
+/** "Please don't email", unless they only want another channel ("...text me instead"). */
+const PLEASE_DONT = /\bplease (don'?t|do not) (text|e-?mail|contact|message|send)\b(?![^.\n]{0,40}\b(text|call|e-?mail|message) me\b)/i;
 /** The first line the driver typed ("Stop" above a signature, "STOP." on a phone). */
 const firstLine = (text: string) => text.split(/\r?\n/).map((l) => l.replace(/[*_~]/g, "").trim()).find(Boolean) ?? "";
-export const isOptOut = (text: string) => OPT_OUT.test(text) || OPT_OUT.test(firstLine(text)) || OPT_OUT_PHRASES.test(text);
+export const isOptOut = (raw: string) => {
+  const text = raw.replace(/[’‘]/g, "'"); // iPhones type ’
+  return OPT_OUT.test(text) || OPT_OUT.test(firstLine(text)) || OPT_OUT_PHRASES.test(text) || PLEASE_DONT.test(text);
+};
 
 export async function suppress(contact: Contact, channel: "email" | "sms", reason: "stop" | "unsubscribe" | "bounce" | "complaint" | "manual" | "wrong_person") {
   const db = adminDb();

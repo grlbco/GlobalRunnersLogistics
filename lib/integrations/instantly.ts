@@ -1,3 +1,4 @@
+import { emailHtml } from "@/lib/email-html";
 import "server-only";
 import { callJson } from "./http";
 
@@ -37,10 +38,7 @@ export async function listEmails(params: { limit?: number; startingAfter?: strin
 
 /** Reply in the same thread from the same inbox. */
 export async function replyToEmail(p: { eaccount: string; replyToUuid: string; subject: string; text: string }) {
-  const html = p.text
-    .split(/\n{2,}/)
-    .map((para) => para.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br/>"))
-    .join("<br/><br/>");
+  const html = emailHtml(p.text);
   return callJson<{ id?: string; to_address_email_list?: string }>("instantly", `${BASE}/emails/reply`, {
     method: "POST",
     headers: headers(),
