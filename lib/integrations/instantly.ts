@@ -41,7 +41,7 @@ export async function replyToEmail(p: { eaccount: string; replyToUuid: string; s
     .split(/\n{2,}/)
     .map((para) => para.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br/>"))
     .join("<br/><br/>");
-  return callJson<{ id?: string }>("instantly", `${BASE}/emails/reply`, {
+  return callJson<{ id?: string; to_address_email_list?: string }>("instantly", `${BASE}/emails/reply`, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({

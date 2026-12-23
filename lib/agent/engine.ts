@@ -540,7 +540,7 @@ export async function canEmailContact(contactId: string) {
 }
 
 async function hasEmailThread(contactId: string) {
-  const { data } = await adminDb().from("messages").select("meta").eq("contact_id", contactId).eq("channel", "email").not("external_id", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const { data } = await adminDb().from("messages").select("meta").eq("contact_id", contactId).eq("channel", "email").eq("direction", "inbound").not("external_id", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
   return !!(data?.meta as { eaccount?: string } | null)?.eaccount;
 }
 

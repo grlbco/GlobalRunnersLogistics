@@ -70,10 +70,12 @@ async function sendOne(row: Row): Promise<SendOutcome> {
   // we send to a driver reuses the subject of the first email in the conversation.
   const rootSubject = await threadSubject(c.id);
   // Replies go in the existing Instantly thread from the inbox that's talking to the driver.
+  // Always answer the DRIVER'S last email: Instantly addresses a reply to whoever sent the email it answers,
+  // so answering one of our own sends it to our own inbox (found 2026-12-23: 209 emails never reached drivers).
   const { data: last } = await db
     .from("messages")
     .select("external_id, subject, meta")
-    .eq("contact_id", c.id).eq("channel", "email").not("external_id", "is", null).not("meta->>eaccount", "is", null)
+    .eq("contact_id", c.id).eq("channel", "email").eq("direction", "inbound").not("external_id", "is", null).not("meta->>eaccount", "is", null)
     .order("created_at", { ascending: false }).limit(1).maybeSingle();
   const eaccount = (last?.meta as { eaccount?: string } | null)?.eaccount;
   if (!last?.external_id || !eaccount) {
@@ -93,6 +95,7 @@ async function sendOne(row: Row): Promise<SendOutcome> {
   }
   const subject = reSubject(rootSubject ?? last.subject ?? row.subject ?? "Driving with Global Runners");
   const r = await instantly.replyToEmail({ eaccount, replyToUuid: last.external_id, subject, text: row.body });
+  if (r.to_address_email_list && r.to_address_email_list.trim().toLowerCase() === eaccount.toLowerCase()) return { ok: false, reason: "Instantly addressed this email to our own inbox, not to the driver" };
   const messageId = await recordMessage({ contactId: c.id, channel: "email", direction: "outbound", author: row.author === "workflow" ? "system" : row.author, authorId: row.author_id, subject, body: row.body, externalId: r.id ?? null, meta: { eaccount }, status: "sent" });
   return { ok: true, messageId };
 }
