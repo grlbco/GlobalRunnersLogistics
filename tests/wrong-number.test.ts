@@ -74,6 +74,24 @@ describe("the 7 emails", () => {
 });
 
 describe("the flow", () => {
+  it("reads a number the driver edited inside a Gmail phone link", async () => {
+    // real case, 2026-12-23: they changed the last digit of the linked number, the old one stays in the link target
+    await drag();
+    await mail("(702) 555-010 <(702)%20555-0100>9\n\nOn Wed, 23 Dec 2026 at 05:57, William Jones <william@example.com>\nwrote:\n\n> Our team tried calling you at (702) 555-0100 and it isn't going through.");
+    expect(lead()).toMatchObject({ stage: "new_number", cell_phone: "+17025550109", bad_phones: [OLD] });
+    expect(state.telegram[0]).toContain("NEW NUMBER");
+    expect(state.telegram[0]).not.toContain("%20");
+  });
+
+  it("reads a normal linked number, and leaves web links and addresses alone", async () => {
+    await drag();
+    await mail("call me at 725-555-0199 <tel:+17255550199> or see mysite.com <https://mysite.com/a%201> <dan@example.com>");
+    expect(lead()).toMatchObject({ stage: "new_number", cell_phone: NEW });
+    const saved = String(t.messages.at(-1)!.body);
+    expect(saved).toContain("<https://mysite.com/a%201>");
+    expect(saved).not.toContain("tel:");
+  });
+
   it("dragging the card starts it: chase stops, first email right away, number marked dead", async () => {
     t.followups.push({ id: "old", contact_id: "c1", kind: "chase", status: "pending", due_at: "2026-12-29T00:00:00Z", created_at: "2026-12-27T00:00:00Z" });
     await drag();

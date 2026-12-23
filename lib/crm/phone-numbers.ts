@@ -16,6 +16,13 @@ export const phoneIsBad = (c: HasPhones) => {
 /** We're waiting for (or just got) a number from this driver, so a number in their message is the news. */
 export const awaitingNumber = (c: HasPhones) => c.stage === "bad_number" || c.stage === "new_number" || phoneIsBad(c);
 
+/**
+ * Mail apps turn phone numbers into links, and the plain text shows the link's target after the number:
+ * "(702) 555-0100 <(702)%20555-0100>". Edit the last digit and the OLD number lands in the middle: "(702) 555-010 <(702)%20555-0100>9".
+ * Only phone targets are dropped; web links and email addresses stay.
+ */
+export const dropPhoneLinks = (text: string) => text.replace(/\s*<(?:tel:)?[+(]?\d(?:[\d().+\-\s]|%20|%28|%29|%2B)*>/gi, "");
+
 const AUTOMATED = /\b(out of (the )?office|automat(ed|ic) (message|reply|response)|auto-?reply|no longer (with|employed|monitored|in use|works?)|not monitored|(mailbox|inbox|email address) is (no longer|not))\b/i;
 /** An out-of-office or "this inbox is closed" message: any number in it belongs to someone else. */
 export const looksAutomated = (text: string) => AUTOMATED.test(text);

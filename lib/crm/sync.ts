@@ -7,7 +7,7 @@ import * as quo from "@/lib/integrations/quo";
 import { emit } from "@/lib/automations/engine";
 import * as instantly from "@/lib/integrations/instantly";
 import { ownReply } from "@/lib/agent/engine";
-import { awaitingNumber, numberGiven, phoneIsBad } from "./phone-numbers";
+import { awaitingNumber, dropPhoneLinks, numberGiven, phoneIsBad } from "./phone-numbers";
 import { reachedUsFrom, takeNumber } from "./phonefix";
 
 /**
@@ -97,7 +97,8 @@ export async function ingestInstantlyEmail(e: instantly.InstantlyEmail): Promise
     const { enrichFromInstantly } = await import("./leadsync");
     await enrichFromInstantly(contact.id, lead);
   }
-  const body = (e.body?.text ?? e.content_preview ?? "").trim();
+  const raw = (e.body?.text ?? e.content_preview ?? "").trim();
+  const body = inbound ? dropPhoneLinks(raw).trim() : raw;
   if (!inbound && e.ue_type !== 1) {
     // our own reply (sent through the API) coming back from Instantly: already on the timeline
     const { data: dup } = await adminDb().from("messages").select("id").eq("contact_id", contact.id).eq("channel", "email").eq("direction", "outbound").gte("created_at", new Date(Date.now() - 30 * 60_000).toISOString()).ilike("body", `${body.slice(0, 60).replace(/[%_]/g, "")}%`).limit(1);
@@ -213,7 +214,8 @@ export async function ingestDirectEmail(e: { id: string; from: string; subject: 
   const email = (e.from.match(/<([^>]+)>/)?.[1] ?? e.from).trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+$/.test(email)) return null;
   let contact = (await contactByEmail(email)) ?? (await createInboundContact({ email, source: "inbound_email" }));
-  const body = ownWords(e.text).trim() || e.text.trim();
+  const text = dropPhoneLinks(e.text);
+  const body = ownWords(text).trim() || text.trim();
   const id = await recordMessage({ contactId: contact.id, channel: "email", direction: "inbound", author: "lead", subject: e.subject || null, body, externalId: `resend-in:${e.id}`, status: "received", meta: { via: "resend" } });
   if (!id) return null;
   if (isOptOut(body)) {
